@@ -675,3 +675,466 @@ btn.MouseButton1Click:Connect(function()
 end)
 
 RunService.RenderStepped:Connect(update)
+
+
+
+
+-скелетон есп---
+
+
+
+-- skeleton esp | delta / arceus | центры частей, без аутлайна, без сглаживания
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+local LINE_COLOR = Color3.fromRGB(255, 255, 255)
+local LINE_THICKNESS = 1
+local MAX_DISTANCE = 2000
+
+local R15_BONES = {
+    {"Head", "UpperTorso"},
+    {"UpperTorso", "LowerTorso"},
+    {"UpperTorso", "LeftUpperArm"}, {"LeftUpperArm", "LeftLowerArm"}, {"LeftLowerArm", "LeftHand"},
+    {"UpperTorso", "RightUpperArm"}, {"RightUpperArm", "RightLowerArm"}, {"RightLowerArm", "RightHand"},
+    {"LowerTorso", "LeftUpperLeg"}, {"LeftUpperLeg", "LeftLowerLeg"}, {"LeftLowerLeg", "LeftFoot"},
+    {"LowerTorso", "RightUpperLeg"}, {"RightUpperLeg", "RightLowerLeg"}, {"RightLowerLeg", "RightFoot"},
+}
+
+local R6_BONES = {
+    {"Head", "Torso"},
+    {"Torso", "Left Arm"}, {"Torso", "Right Arm"},
+    {"Torso", "Left Leg"}, {"Torso", "Right Leg"},
+}
+
+local function new_line()
+    local l = Drawing.new("Line")
+    l.Visible = false
+    l.Color = LINE_COLOR
+    l.Thickness = LINE_THICKNESS
+    l.Transparency = 1
+    return l
+end
+
+local Cache = {}
+
+local function create(n)
+    local e = {lines = {}, n = n}
+    for i = 1, n do e.lines[i] = new_line() end
+    return e
+end
+
+local function hide(e)
+    for i = 1, e.n do e.lines[i].Visible = false end
+end
+
+local function destroy(e)
+    for i = 1, e.n do e.lines[i]:Remove() end
+end
+
+local function get_rig(char)
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if hum then
+        return hum.RigType == Enum.HumanoidRigType.R15 and R15_BONES or R6_BONES
+    end
+    if char:FindFirstChild("UpperTorso") then return R15_BONES end
+    if char:FindFirstChild("Torso") then return R6_BONES end
+    return nil
+end
+
+local function update()
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then
+            local char = plr.Character
+            local e = Cache[plr]
+            if char then
+                local bones = get_rig(char)
+                local hum = char:FindFirstChildOfClass("Humanoid")
+                if bones and (not hum or hum.Health > 0) then
+                    local root = char:FindFirstChild("HumanoidRootPart")
+                        or char:FindFirstChild("Torso")
+                        or char.PrimaryPart
+                    if root and (Camera.CFrame.Position - root.Position).Magnitude <= MAX_DISTANCE then
+                        if not e or e.n ~= #bones then
+                            if e then destroy(e) end
+                            e = create(#bones); Cache[plr] = e
+                        end
+
+                        -- проекция всех нужных частей в этом кадре, без кэша прошлого кадра
+                        local scr = {}
+                        local any = false
+                        for _, pair in ipairs(bones) do
+                            for _, name in ipairs(pair) do
+                                if not scr[name] then
+                                    local part = char:FindFirstChild(name)
+                                    if part and part:IsA("BasePart") then
+                                        local v = Camera:WorldToViewportPoint(part.Position)
+                                        if v.Z > 0 then
+                                            scr[name] = Vector2.new(v.X, v.Y)
+                                            any = true
+                                        end
+                                    end
+                                end
+                            end
+                        end
+
+                        if any then
+                            for i, pair in ipairs(bones) do
+                                local a, b = scr[pair[1]], scr[pair[2]]
+                                local ln = e.lines[i]
+                                if a and b then
+                                    ln.From = a; ln.To = b; ln.Visible = true
+                                else
+                                    ln.Visible = false
+                                end
+                            end
+                        else hide(e) end
+                    elseif e then hide(e) end
+                elseif e then hide(e) end
+            elseif e then hide(e) end
+        end
+    end
+end
+
+Players.PlayerRemoving:Connect(function(plr)
+    local e = Cache[plr]; if e then destroy(e); Cache[plr] = nil end
+end)
+
+RunService.RenderStepped:Connect(update)
+
+
+--версия с оутлайн--
+
+
+-- skeleton esp | delta / arceus | центры частей + чёрный аутлайн, без сглаживания
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+local LINE_COLOR = Color3.fromRGB(255, 255, 255)
+local OUTLINE_COLOR = Color3.fromRGB(0, 0, 0)
+local LINE_THICKNESS = 1
+local OUTLINE_THICKNESS = 0.5   -- кайма с каждой стороны -> чёрная линия толщиной 2
+local MAX_DISTANCE = 2000
+
+local R15_BONES = {
+    {"Head", "UpperTorso"},
+    {"UpperTorso", "LowerTorso"},
+    {"UpperTorso", "LeftUpperArm"}, {"LeftUpperArm", "LeftLowerArm"}, {"LeftLowerArm", "LeftHand"},
+    {"UpperTorso", "RightUpperArm"}, {"RightUpperArm", "RightLowerArm"}, {"RightLowerArm", "RightHand"},
+    {"LowerTorso", "LeftUpperLeg"}, {"LeftUpperLeg", "LeftLowerLeg"}, {"LeftLowerLeg", "LeftFoot"},
+    {"LowerTorso", "RightUpperLeg"}, {"RightUpperLeg", "RightLowerLeg"}, {"RightLowerLeg", "RightFoot"},
+}
+
+local R6_BONES = {
+    {"Head", "Torso"},
+    {"Torso", "Left Arm"}, {"Torso", "Right Arm"},
+    {"Torso", "Left Leg"}, {"Torso", "Right Leg"},
+}
+
+local function new_line(color, thickness, zindex)
+    local l = Drawing.new("Line")
+    l.Visible = false
+    l.Color = color
+    l.Thickness = thickness
+    l.Transparency = 1
+    l.ZIndex = zindex
+    return l
+end
+
+local Cache = {}
+
+local function create(n)
+    local e = {lines = {}, outlines = {}, n = n}
+    for i = 1, n do
+        e.outlines[i] = new_line(OUTLINE_COLOR, LINE_THICKNESS + OUTLINE_THICKNESS * 2, 1)
+        e.lines[i]    = new_line(LINE_COLOR, LINE_THICKNESS, 2)
+    end
+    return e
+end
+
+local function hide(e)
+    for i = 1, e.n do
+        e.lines[i].Visible = false
+        e.outlines[i].Visible = false
+    end
+end
+
+local function destroy(e)
+    for i = 1, e.n do
+        e.lines[i]:Remove()
+        e.outlines[i]:Remove()
+    end
+end
+
+local function get_rig(char)
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if hum then
+        return hum.RigType == Enum.HumanoidRigType.R15 and R15_BONES or R6_BONES
+    end
+    if char:FindFirstChild("UpperTorso") then return R15_BONES end
+    if char:FindFirstChild("Torso") then return R6_BONES end
+    return nil
+end
+
+local function update()
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then
+            local char = plr.Character
+            local e = Cache[plr]
+            if char then
+                local bones = get_rig(char)
+                local hum = char:FindFirstChildOfClass("Humanoid")
+                if bones and (not hum or hum.Health > 0) then
+                    local root = char:FindFirstChild("HumanoidRootPart")
+                        or char:FindFirstChild("Torso")
+                        or char.PrimaryPart
+                    if root and (Camera.CFrame.Position - root.Position).Magnitude <= MAX_DISTANCE then
+                        if not e or e.n ~= #bones then
+                            if e then destroy(e) end
+                            e = create(#bones); Cache[plr] = e
+                        end
+
+                        local scr = {}
+                        local any = false
+                        for _, pair in ipairs(bones) do
+                            for _, name in ipairs(pair) do
+                                if not scr[name] then
+                                    local part = char:FindFirstChild(name)
+                                    if part and part:IsA("BasePart") then
+                                        local v = Camera:WorldToViewportPoint(part.Position)
+                                        if v.Z > 0 then
+                                            scr[name] = Vector2.new(v.X, v.Y)
+                                            any = true
+                                        end
+                                    end
+                                end
+                            end
+                        end
+
+                        if any then
+                            for i, pair in ipairs(bones) do
+                                local a, b = scr[pair[1]], scr[pair[2]]
+                                local ln, ol = e.lines[i], e.outlines[i]
+                                if a and b then
+                                    ol.From = a; ol.To = b; ol.Visible = true
+                                    ln.From = a; ln.To = b; ln.Visible = true
+                                else
+                                    ln.Visible = false
+                                    ol.Visible = false
+                                end
+                            end
+                        else hide(e) end
+                    elseif e then hide(e) end
+                elseif e then hide(e) end
+            elseif e then hide(e) end
+        end
+    end
+end
+
+Players.PlayerRemoving:Connect(function(plr)
+    local e = Cache[plr]; if e then destroy(e); Cache[plr] = nil end
+end)
+
+RunService.RenderStepped:Connect(update)
+
+
+--версия с черно белым градиентом чтоыь было без багов--
+
+
+-- skeleton esp | delta / arceus | чёрно-белый градиент по высоте тела + кнопка инверсии
+-- каждая кость режется на сегменты, цвет по вертикали: низ чёрный -> верх белый (или наоборот)
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+local LINE_THICKNESS = 1
+local OUTLINE_THICKNESS = 0.5
+local OUTLINE_COLOR = Color3.fromRGB(0, 0, 0)
+local MAX_DISTANCE = 2000
+local SEGMENTS_PER_BONE = 6      -- гладкость перелива внутри одной кости
+local INVERTED = false           -- false: низ чёрный, верх белый | true: наоборот
+
+local WHITE = Color3.fromRGB(255, 255, 255)
+local BLACK = Color3.fromRGB(0, 0, 0)
+
+local R15_BONES = {
+    {"Head", "UpperTorso"},
+    {"UpperTorso", "LowerTorso"},
+    {"UpperTorso", "LeftUpperArm"}, {"LeftUpperArm", "LeftLowerArm"}, {"LeftLowerArm", "LeftHand"},
+    {"UpperTorso", "RightUpperArm"}, {"RightUpperArm", "RightLowerArm"}, {"RightLowerArm", "RightHand"},
+    {"LowerTorso", "LeftUpperLeg"}, {"LeftUpperLeg", "LeftLowerLeg"}, {"LeftLowerLeg", "LeftFoot"},
+    {"LowerTorso", "RightUpperLeg"}, {"RightUpperLeg", "RightLowerLeg"}, {"RightLowerLeg", "RightFoot"},
+}
+
+local R6_BONES = {
+    {"Head", "Torso"},
+    {"Torso", "Left Arm"}, {"Torso", "Right Arm"},
+    {"Torso", "Left Leg"}, {"Torso", "Right Leg"},
+}
+
+local function new_line(color, thickness, zindex)
+    local l = Drawing.new("Line")
+    l.Visible = false
+    l.Color = color
+    l.Thickness = thickness
+    l.Transparency = 1
+    l.ZIndex = zindex
+    return l
+end
+
+local Cache = {}
+
+local function create(bone_count)
+    local e = {bones = bone_count, segs = {}, outs = {}}
+    for i = 1, bone_count do
+        e.outs[i] = new_line(OUTLINE_COLOR, LINE_THICKNESS + OUTLINE_THICKNESS * 2, 1)
+        e.segs[i] = {}
+        for s = 1, SEGMENTS_PER_BONE do
+            e.segs[i][s] = new_line(WHITE, LINE_THICKNESS, 2)
+        end
+    end
+    return e
+end
+
+local function hide(e)
+    for i = 1, e.bones do
+        e.outs[i].Visible = false
+        for s = 1, SEGMENTS_PER_BONE do e.segs[i][s].Visible = false end
+    end
+end
+
+local function destroy(e)
+    for i = 1, e.bones do
+        e.outs[i]:Remove()
+        for s = 1, SEGMENTS_PER_BONE do e.segs[i][s]:Remove() end
+    end
+end
+
+local function get_rig(char)
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if hum then
+        return hum.RigType == Enum.HumanoidRigType.R15 and R15_BONES or R6_BONES
+    end
+    if char:FindFirstChild("UpperTorso") then return R15_BONES end
+    if char:FindFirstChild("Torso") then return R6_BONES end
+    return nil
+end
+
+-- t = 0 у ступней, 1 у макушки
+local function grad(t)
+    local a, b = BLACK, WHITE
+    if INVERTED then a, b = WHITE, BLACK end
+    return a:Lerp(b, math.clamp(t, 0, 1))
+end
+
+local function update()
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then
+            local char = plr.Character
+            local e = Cache[plr]
+            if char then
+                local bones = get_rig(char)
+                local hum = char:FindFirstChildOfClass("Humanoid")
+                if bones and (not hum or hum.Health > 0) then
+                    local root = char:FindFirstChild("HumanoidRootPart")
+                        or char:FindFirstChild("Torso")
+                        or char.PrimaryPart
+                    if root and (Camera.CFrame.Position - root.Position).Magnitude <= MAX_DISTANCE then
+                        if not e or e.bones ~= #bones then
+                            if e then destroy(e) end
+                            e = create(#bones); Cache[plr] = e
+                        end
+
+                        -- мировые точки + границы тела по Y для нормализации градиента
+                        local world, scr = {}, {}
+                        local min_y, max_y = math.huge, -math.huge
+                        local any = false
+
+                        for _, pair in ipairs(bones) do
+                            for _, name in ipairs(pair) do
+                                if not world[name] then
+                                    local part = char:FindFirstChild(name)
+                                    if part and part:IsA("BasePart") then
+                                        local wp = part.Position
+                                        local v = Camera:WorldToViewportPoint(wp)
+                                        if v.Z > 0 then
+                                            world[name] = wp
+                                            scr[name] = Vector2.new(v.X, v.Y)
+                                            min_y = math.min(min_y, wp.Y)
+                                            max_y = math.max(max_y, wp.Y)
+                                            any = true
+                                        end
+                                    end
+                                end
+                            end
+                        end
+
+                        if any then
+                            local span = math.max(max_y - min_y, 0.001)
+                            for i, pair in ipairs(bones) do
+                                local wa, wb = world[pair[1]], world[pair[2]]
+                                local sa, sb = scr[pair[1]], scr[pair[2]]
+                                local ol = e.outs[i]
+                                if wa and wb and sa and sb then
+                                    ol.From = sa; ol.To = sb; ol.Visible = true
+                                    for s = 1, SEGMENTS_PER_BONE do
+                                        local t0 = (s - 1) / SEGMENTS_PER_BONE
+                                        local t1 = s / SEGMENTS_PER_BONE
+                                        local p0 = sa:Lerp(sb, t0)
+                                        local p1 = sa:Lerp(sb, t1)
+                                        -- нормализация по мировой высоте середины сегмента
+                                        local wy = wa.Y + (wb.Y - wa.Y) * ((t0 + t1) * 0.5)
+                                        local ln = e.segs[i][s]
+                                        ln.From = p0
+                                        ln.To = p1
+                                        ln.Color = grad((wy - min_y) / span)
+                                        ln.Visible = true
+                                    end
+                                else
+                                    ol.Visible = false
+                                    for s = 1, SEGMENTS_PER_BONE do e.segs[i][s].Visible = false end
+                                end
+                            end
+                        else hide(e) end
+                    elseif e then hide(e) end
+                elseif e then hide(e) end
+            elseif e then hide(e) end
+        end
+    end
+end
+
+Players.PlayerRemoving:Connect(function(plr)
+    local e = Cache[plr]; if e then destroy(e); Cache[plr] = nil end
+end)
+
+-- кнопка инверсии градиента
+local gui = Instance.new("ScreenGui")
+gui.Name = "SkeletonGradientToggle"
+gui.ResetOnSpawn = false
+pcall(function() gui.Parent = game:GetService("CoreGui") end)
+if not gui.Parent then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+local btn = Instance.new("TextButton")
+btn.Size = UDim2.new(0, 160, 0, 40)
+btn.Position = UDim2.new(0, 12, 0.5, 72)   -- ниже MODE и HP-кнопок
+btn.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+btn.BackgroundTransparency = 0.15
+btn.BorderSizePixel = 0
+btn.TextColor3 = WHITE
+btn.Font = Enum.Font.GothamBold
+btn.TextSize = 13
+btn.Text = INVERTED and "BONE: WHITE TOP" or "BONE: WHITE HEAD"
+btn.Parent = gui
+Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+btn.MouseButton1Click:Connect(function()
+    INVERTED = not INVERTED
+    btn.Text = INVERTED and "BONE: WHITE FEET" or "BONE: WHITE HEAD"
+end)
+
+RunService.RenderStepped:Connect(update)
