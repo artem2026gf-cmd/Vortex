@@ -1,0 +1,1936 @@
+--[[═══════════════════════════════════════════════════════════════════════════
+    VORTEX  ·  watermark + panel + configs + color picker
+    delta / arceus x  ·  roblox luau  ·  single file
+    ───────────────────────────────────────────────────────────────────────────
+    FIXED THIS PASS
+      · panelFit could only shrink (math.min(1,...)), so on wide screens the
+        panel stayed 470px in a corner. it now scales UP to PanelMaxScale and
+        recomputes when the viewport changes. base size raised to 520x425.
+      · rail clicks tweened BackgroundColor3 only, leaving non-first slots at
+        SlotAlpha 0.36 while slot 1 sat at AccentA 0.06 -> chosen slot looked
+        dimmer. clicks now tween color AND transparency, and update the live
+        active index that the fade system reads.
+
+    ICONS      66 Shitaro names + a separate magnifier id (that set has none).
+    CONFIGS    local writefile storage keyed by UserId + username + device.
+               survives rejoin and reinstall; deleted only by the trash button.
+    PICKER     box sized pad+sv+gap+column+pad so nothing clips; knob travel
+               inset by half the knob; checkerboard tucked under the stroke;
+               opacity preview tinted with the current color.
+    INPUT      one owner per gesture, captured on InputBegan only.
+    MOTION     dt-derived smoothing every rendered frame.
+═══════════════════════════════════════════════════════════════════════════]]
+
+--──────────────────────────── services ────────────────────────────
+
+local Players           = game:GetService("Players")
+local RunService        = game:GetService("RunService")
+local TweenService      = game:GetService("TweenService")
+local UserInputService  = game:GetService("UserInputService")
+local TextService       = game:GetService("TextService")
+local Lighting          = game:GetService("Lighting")
+local CoreGui           = game:GetService("CoreGui")
+local HttpService       = game:GetService("HttpService")
+
+local LocalPlayer = Players.LocalPlayer
+
+--──────────────────────────── Config ──────────────────────────────
+
+local Config = {
+    BarHeight = 30, TopOffset = 6, AutoDpi = true,
+
+    GlowAmbientPeak = 0.90, GlowAmbientSpan = 0.30,
+    GlowHaloPeak = 0.66, GlowHaloSpan = 0.18,
+    GlowCorePeak = 0.50, GlowCoreSpan = 0.07,
+    GlowBreath = true,
+
+    SepHeight = 13, SepWidth = 1, SepTransparency = 0.75,
+
+    HoldToHome = 2.0, HoldMoveTolerance = 6, TapMaxTime = 0.30,
+    DragHalfLife = 0.045, PanelDragHalfLife = 0.070, RiseHalfLife = 0.065,
+    EdgeMargin = 60,
+
+    PanelWidth = 520, PanelAspect = 1092/1335, PanelRadius = 10,
+    PanelMaxScale = 2.0,
+    PanelInset = 5, RailWidth = 35, TopBarHeight = 22, CardGap = 5, CardPad = 8,
+
+    FontSection = 12, FontBody = 11, FontTab = 11,
+    RowHeight = 22, LabelHeight = 14, DropdownHeight = 20, SliderTrack = 4,
+
+    ToggleHeight = 16, ToggleAspect = 1.826, ToggleKnobRatio = 0.756,
+    ToggleInsetRatio = 0.128, ToggleTime = 0.20,
+
+    DotsButton = 18, DotSize = 3, DotStep = 5, DotHaloScale = 3.0, RowGap = 6,
+    SubmenuWidth = 158, SubmenuRow = 22, SubmenuPad = 6,
+
+    SwatchW = 22, SwatchH = 12,
+    PickerSV = 132, PickerKnob = 12, PickerTrackH = 8, CheckerCell = 6,
+
+    RailIcons = {"aim","eye","chams","misc","configs","settings","skins"},
+    RailActiveIndex = 1, IconSize = 16,
+
+    Tabs = {"Test","Configs"}, ActiveTab = 1,
+
+    BlurSize = 34, BlurFadeIn = 0.30, BlurFadeOut = 0.22, VeilAlpha = 0.34,
+    OpenTime = 0.30, CloseTime = 0.20, OpenScaleFrom = 0.96, CloseScaleTo = 0.98,
+    OpenRise = 8, StaggerStep = 0.035,
+
+    FpsWindow = 0.5, FpsRingCap = 512, TextTick = 0.20,
+    PingGood = 60, PingOk = 120, FpsGood = 50, FpsOk = 30,
+
+    MaxConfigs = 60, MaxNameLen = 24,
+}
+
+--──────────────────────────── Icons ───────────────────────────────
+
+local Icons = {}
+Icons.id = {
+    logo        = "rbxassetid://106124864132557",
+    code        = "rbxassetid://106124864132557",
+    aim         = "rbxassetid://80648116191645",
+    crosshair   = "rbxassetid://83752373575368",
+    target      = "rbxassetid://121091323240554",
+    dot         = "rbxassetid://122878673716704",
+    trigger     = "rbxassetid://81854854241463",
+    zap         = "rbxassetid://109718589733073",
+    eye         = "rbxassetid://127234874352422",
+    view        = "rbxassetid://127234874352422",
+    players     = "rbxassetid://119713822992150",
+    users       = "rbxassetid://85332511060401",
+    user        = "rbxassetid://114567720540659",
+    chams       = "rbxassetid://132705178126217",
+    world       = "rbxassetid://75025349205767",
+    globe       = "rbxassetid://125685532120024",
+    move        = "rbxassetid://80792036653047",
+    misc        = "rbxassetid://133109875194066",
+    skins       = "rbxassetid://127369887384101",
+    spray       = "rbxassetid://97652569554326",
+    bug         = "rbxassetid://75649814233484",
+    map         = "rbxassetid://131325044235094",
+    configs     = "rbxassetid://97828544806816",
+    folder      = "rbxassetid://77937190465422",
+    settings    = "rbxassetid://106205298246017",
+    cog         = "rbxassetid://123222732420633",
+    sliders     = "rbxassetid://125396339381135",
+    gear        = "rbxassetid://109485777305919",
+    save        = "rbxassetid://122894934359450",
+    chevron     = "rbxassetid://71457658246709",
+    right       = "rbxassetid://101007429951147",
+    dots        = "rbxassetid://95127553964880",
+    check       = "rbxassetid://86817768619372",
+    x           = "rbxassetid://116396312853810",
+    keyboard    = "rbxassetid://121978468376124",
+    plus        = "rbxassetid://101123124881873",
+    pencil      = "rbxassetid://113132794872298",
+    trash       = "rbxassetid://126010725826757",
+    refresh     = "rbxassetid://106497040962250",
+    load        = "rbxassetid://109698732019071",
+    copy        = "rbxassetid://116378866141355",
+    import      = "rbxassetid://87776530532335",
+    clock       = "rbxassetid://136533241128438",
+    wifi        = "rbxassetid://104941258142372",
+    layers      = "rbxassetid://114499998778667",
+    grip        = "rbxassetid://128492050787735",
+    bomb        = "rbxassetid://85112456002145",
+    shield      = "rbxassetid://106509993556171",
+    sparkles    = "rbxassetid://105634041692696",
+    sun         = "rbxassetid://139232691165198",
+    bell        = "rbxassetid://84691420588185",
+    gamepad     = "rbxassetid://99293705721130",
+    flag        = "rbxassetid://121835250831612",
+    feather     = "rbxassetid://103991922506350",
+    ram         = "rbxassetid://82464660673318",
+    cpu         = "rbxassetid://105237370909681",
+    skull       = "rbxassetid://101060850237115",
+    camera      = "rbxassetid://114084146151777",
+    volume      = "rbxassetid://129861259578431",
+    message     = "rbxassetid://86432989388834",
+    power       = "rbxassetid://89331085993646",
+    tap         = "rbxassetid://98931495397575",
+    scale       = "rbxassetid://101030566996452",
+    round       = "rbxassetid://99439828273252",
+    text        = "rbxassetid://70694319369829",
+    toggle      = "rbxassetid://129483325318573",
+    search      = "rbxassetid://72296609649861",
+}
+
+--──────────────────────────── Theme ───────────────────────────────
+
+local Theme = {
+    BarBg = Color3.fromRGB(20,21,25), BarAlpha = 0.04,
+    BarStroke = Color3.fromRGB(56,59,69), BarStrokeA = 0.26,
+    Fg = Color3.fromRGB(247,248,251), Muted = Color3.fromRGB(150,155,168),
+    Dim = Color3.fromRGB(128,133,146), Grip = Color3.fromRGB(108,112,124),
+    Sep = Color3.fromRGB(150,156,172),
+    PillBg = Color3.fromRGB(226,230,244), PillFg = Color3.fromRGB(24,26,36),
+    PillEdge = Color3.fromRGB(244,246,255),
+    Warn = Color3.fromRGB(240,214,140), Bad = Color3.fromRGB(240,150,150),
+    Good = Color3.fromRGB(120,220,160),
+    PanelBg = Color3.fromRGB(15,17,22), PanelAlpha = 0.10,
+    PanelStroke = Color3.fromRGB(70,76,90), PanelStrokeA = 0.42,
+    CardBg = Color3.fromRGB(24,27,34), CardAlpha = 0.26,
+    CardEdge = Color3.fromRGB(76,82,97), CardEdgeA = 0.66,
+    RailBg = Color3.fromRGB(20,22,28), RailAlpha = 0.22,
+    SlotBg = Color3.fromRGB(32,36,45), SlotAlpha = 0.36,
+    Accent = Color3.fromRGB(198,206,250), AccentA = 0.06,
+    AccentFg = Color3.fromRGB(26,29,40),
+    FieldBg = Color3.fromRGB(30,34,42), FieldAlpha = 0.30,
+    TrackBg = Color3.fromRGB(46,51,62), TrackAlpha = 0.25,
+    MenuBg = Color3.fromRGB(26,29,37), MenuHover = Color3.fromRGB(48,54,68),
+    MenuSelected = Color3.fromRGB(58,65,84),
+    DotsIdle = Color3.fromRGB(122,128,144), DotsHot = Color3.fromRGB(232,236,250),
+    DotHalo = Color3.fromRGB(198,206,250),
+    ToggleOff = Color3.fromRGB(74,76,82), ToggleOffA = 0.10,
+    ToggleOn = Color3.fromRGB(198,206,250), ToggleOnA = 0.04,
+    Knob = Color3.fromRGB(242,243,246),
+    CheckA = Color3.fromRGB(58,62,72), CheckB = Color3.fromRGB(84,89,102),
+    IconIdle = Color3.fromRGB(176,182,198), IconActive = Color3.fromRGB(28,31,42),
+    Veil = Color3.fromRGB(6,7,10),
+    White = Color3.fromRGB(255,255,255), Black = Color3.fromRGB(0,0,0),
+    Font = Enum.Font.GothamBold, FontMedium = Enum.Font.GothamMedium,
+}
+
+--──────────────────────────── geometry ────────────────────────────
+
+local G = {}
+do
+    local H = Config.BarHeight
+    G.BarHeight = H; G.BarRadius = H*0.5
+    G.TextSize = math.max(10, math.floor(H*0.365+0.5))
+    G.PillHeight = math.floor(H*0.786+0.5); G.PillRadius = G.PillHeight*0.5
+    G.PadX = math.floor(H*0.32+0.5)
+    G.GapNormal = math.floor(H*0.32+0.5); G.GapTight = math.floor(H*0.25+0.5)
+    G.PillPadX = math.floor(H*0.36+0.5)
+end
+
+local T = {}
+do
+    local h = Config.ToggleHeight
+    T.H = h; T.W = math.floor(h*Config.ToggleAspect+0.5)
+    T.Knob = math.floor(h*Config.ToggleKnobRatio+0.5)
+    T.Inset = math.max(1, math.floor(h*Config.ToggleInsetRatio+0.5))
+    T.Travel = T.W - T.Knob - T.Inset*2
+end
+
+--──────────────────────────── Util ────────────────────────────────
+
+local Util = {connections = {}, tweens = {}, alive = true}
+
+function Util.track(c) Util.connections[#Util.connections+1] = c; return c end
+
+function Util.new(class, props, parent)
+    local o = Instance.new(class)
+    for k,v in pairs(props) do o[k] = v end
+    if parent then o.Parent = parent end
+    return o
+end
+
+function Util.round(p,r) return Util.new("UICorner",{CornerRadius=UDim.new(0,r)},p) end
+function Util.roundFull(p) return Util.new("UICorner",{CornerRadius=UDim.new(1,0)},p) end
+
+function Util.stroke(p,color,tr,th)
+    return Util.new("UIStroke",{Color=color,Transparency=tr or 0.5,Thickness=th or 1,
+        ApplyStrokeMode=Enum.ApplyStrokeMode.Border},p)
+end
+
+function Util.tween(obj,time,style,dir,props,delay)
+    local info = TweenInfo.new(time, style or Enum.EasingStyle.Quad,
+        dir or Enum.EasingDirection.Out, 0, false, delay or 0)
+    local t = TweenService:Create(obj,info,props)
+    Util.tweens[t] = true
+    t.Completed:Connect(function() Util.tweens[t] = nil end)
+    t:Play()
+    return t
+end
+
+function Util.measure(text,size,font)
+    local sz = size or G.TextSize
+    local f = font or Theme.Font
+    local ok,r = pcall(function()
+        return TextService:GetTextSize(text,sz,f,Vector2.new(2000,100))
+    end)
+    if ok and r then return math.ceil(r.X) end
+    return math.ceil(#text*sz*0.6)
+end
+
+function Util.loop(fn) task.spawn(function() while Util.alive do fn() end end) end
+function Util.alpha(dt,hl) return 1 - 0.5^(dt/hl) end
+function Util.smootherstep(f) return f*f*f*(f*(f*6-15)+10) end
+
+local function isPress(i)
+    return i.UserInputType == Enum.UserInputType.MouseButton1
+        or i.UserInputType == Enum.UserInputType.Touch
+end
+local function isMove(i)
+    return i.UserInputType == Enum.UserInputType.MouseMovement
+        or i.UserInputType == Enum.UserInputType.Touch
+end
+
+function Icons.draw(name,parent,size,color)
+    local id = Icons.id[name]
+    if not id then return nil end
+    return Util.new("ImageLabel",{
+        AnchorPoint=Vector2.new(0.5,0.5), Position=UDim2.new(0.5,0,0.5,0),
+        Size=UDim2.new(0,size or Config.IconSize,0,size or Config.IconSize),
+        BackgroundTransparency=1, Image=id, ImageColor3=color or Theme.IconIdle,
+        ScaleType=Enum.ScaleType.Fit, ZIndex=47,
+    },parent)
+end
+
+--──────────────────────────── Config storage ──────────────────────
+
+local Store = {}
+Store.folder = "Vortex"
+Store.file   = "Vortex/configs.json"
+Store.data   = {owner=nil, configs={}, order={}}
+Store.dirty  = false
+
+local function hasFS()
+    return type(writefile)=="function" and type(readfile)=="function" and type(isfile)=="function"
+end
+Store.available = hasFS()
+
+local function deviceId()
+    local ok,id = pcall(function()
+        if type(gethwid)=="function" then return tostring(gethwid()) end
+        if type(get_hwid)=="function" then return tostring(get_hwid()) end
+        return nil
+    end)
+    if ok and id and #id>0 then return id end
+    if Store.available then
+        local ok2,existing = pcall(function()
+            if isfile("Vortex/device.id") then return readfile("Vortex/device.id") end
+            return nil
+        end)
+        if ok2 and existing and #existing>0 then return existing end
+        local fresh = HttpService:GenerateGUID(false)
+        pcall(function()
+            if type(makefolder)=="function" and type(isfolder)=="function" and not isfolder("Vortex") then
+                makefolder("Vortex")
+            end
+            writefile("Vortex/device.id",fresh)
+        end)
+        return fresh
+    end
+    return "volatile"
+end
+Store.device = deviceId()
+
+function Store.ownerTag()
+    return string.format("%d|%s|%s", LocalPlayer.UserId, LocalPlayer.Name, Store.device)
+end
+
+function Store.load()
+    if not Store.available then return false end
+    local ok,raw = pcall(function()
+        if not isfile(Store.file) then return nil end
+        return readfile(Store.file)
+    end)
+    if not ok or not raw or #raw==0 then
+        Store.data = {owner=Store.ownerTag(),configs={},order={}}
+        return true
+    end
+    local ok2,parsed = pcall(function() return HttpService:JSONDecode(raw) end)
+    if not ok2 or type(parsed)~="table" then
+        Store.data = {owner=Store.ownerTag(),configs={},order={}}
+        return true
+    end
+    parsed.configs = parsed.configs or {}
+    parsed.order = parsed.order or {}
+    if parsed.owner ~= Store.ownerTag() then
+        parsed.archive = parsed.archive or {}
+        if parsed.owner then
+            parsed.archive[parsed.owner] = {configs=parsed.configs, order=parsed.order}
+        end
+        parsed.configs, parsed.order = {}, {}
+        parsed.owner = Store.ownerTag()
+    end
+    Store.data = parsed
+    return true
+end
+
+function Store.flush()
+    if not Store.available then return false end
+    local ok = pcall(function()
+        if type(makefolder)=="function" and type(isfolder)=="function" and not isfolder(Store.folder) then
+            makefolder(Store.folder)
+        end
+        writefile(Store.file, HttpService:JSONEncode(Store.data))
+    end)
+    if ok then Store.dirty=false end
+    return ok
+end
+
+function Store.list()
+    local out = {}
+    for _,id in ipairs(Store.data.order) do
+        local c = Store.data.configs[id]
+        if c then out[#out+1] = {id=id,name=c.name,created=c.created,updated=c.updated} end
+    end
+    return out
+end
+
+local function cleanName(s)
+    s = tostring(s or ""):gsub("[%c]",""):match("^%s*(.-)%s*$")
+    if #s==0 then return nil end
+    if #s>Config.MaxNameLen then s = string.sub(s,1,Config.MaxNameLen) end
+    return s
+end
+
+function Store.save(name,data)
+    name = cleanName(name)
+    if not name then return nil,"введи имя" end
+    if #Store.data.order >= Config.MaxConfigs then return nil,"лимит "..Config.MaxConfigs end
+    local id = HttpService:GenerateGUID(false)
+    local now = os.time()
+    Store.data.configs[id] = {name=name,data=data,created=now,updated=now}
+    table.insert(Store.data.order,1,id)
+    Store.dirty = true
+    Store.flush()
+    return id
+end
+
+function Store.overwrite(id,data)
+    local c = Store.data.configs[id]
+    if not c then return false,"не выбран" end
+    c.data = data; c.updated = os.time()
+    Store.dirty = true; Store.flush()
+    return true
+end
+
+function Store.rename(id,name)
+    local c = Store.data.configs[id]
+    if not c then return false,"не выбран" end
+    name = cleanName(name)
+    if not name then return false,"введи имя" end
+    c.name = name; c.updated = os.time()
+    Store.dirty = true; Store.flush()
+    return true
+end
+
+function Store.get(id)
+    local c = Store.data.configs[id]
+    return c and c.data or nil
+end
+
+function Store.delete(id)
+    if not Store.data.configs[id] then return false end
+    Store.data.configs[id] = nil
+    for i,v in ipairs(Store.data.order) do
+        if v==id then table.remove(Store.data.order,i) break end
+    end
+    Store.dirty = true; Store.flush()
+    return true
+end
+
+Store.load()
+
+--──────────────────────────── Glow / Blur ─────────────────────────
+
+local Glow = {}
+
+function Glow.sequence(peak,span,steps)
+    local pts = {}
+    for i=0,steps do
+        local f = i/steps
+        pts[#pts+1] = NumberSequenceKeypoint.new(span*f, peak+(1-peak)*Util.smootherstep(f))
+    end
+    pts[#pts+1] = NumberSequenceKeypoint.new(1,1)
+    return NumberSequence.new(pts)
+end
+
+function Glow.layer(bar,name,peak,span,steps,z)
+    local f = Util.new("Frame",{Name=name,Size=UDim2.new(1,0,1,0),
+        BackgroundColor3=Theme.White,BackgroundTransparency=0,BorderSizePixel=0,ZIndex=z},bar)
+    Util.round(f,G.BarRadius)
+    return Util.new("UIGradient",{Rotation=0,Transparency=Glow.sequence(peak,span,steps)},f)
+end
+
+function Glow.build(bar)
+    return {
+        ambient = Glow.layer(bar,"GlowAmbient",Config.GlowAmbientPeak,Config.GlowAmbientSpan,10,3),
+        halo    = Glow.layer(bar,"GlowHalo",Config.GlowHaloPeak,Config.GlowHaloSpan,12,4),
+        core    = Glow.layer(bar,"GlowCore",Config.GlowCorePeak,Config.GlowCoreSpan,10,5),
+    }
+end
+
+local Blur = {effect=nil,active=false}
+function Blur.init()
+    Blur.effect = Util.new("BlurEffect",{Name="VortexBlur",Size=0,Enabled=false},Lighting)
+end
+function Blur.on()
+    if not Blur.effect or Blur.active then return end
+    Blur.active=true; Blur.effect.Enabled=true
+    Util.tween(Blur.effect,Config.BlurFadeIn,Enum.EasingStyle.Quint,Enum.EasingDirection.Out,{Size=Config.BlurSize})
+end
+function Blur.off()
+    if not Blur.effect or not Blur.active then return end
+    Blur.active=false
+    local t = Util.tween(Blur.effect,Config.BlurFadeOut,Enum.EasingStyle.Quart,Enum.EasingDirection.In,{Size=0})
+    t.Completed:Connect(function()
+        if Blur.effect and not Blur.active then Blur.effect.Enabled=false end
+    end)
+end
+function Blur.destroy() if Blur.effect then Blur.effect:Destroy(); Blur.effect=nil end end
+
+--──────────────────────────── root gui ────────────────────────────
+
+local gui = Util.new("ScreenGui",{Name="Vortex",ResetOnSpawn=false,IgnoreGuiInset=true,
+    DisplayOrder=999,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
+local parented = pcall(function() gui.Parent = CoreGui end)
+if not parented or not gui.Parent then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+local veil = Util.new("Frame",{Size=UDim2.new(1,0,1,0),BackgroundColor3=Theme.Veil,
+    BackgroundTransparency=1,BorderSizePixel=0,Visible=false,ZIndex=35},gui)
+
+local Overlay = {chain={},catcher=nil}
+Overlay.catcher = Util.new("TextButton",{Size=UDim2.new(1,0,1,0),BackgroundTransparency=1,
+    Text="",AutoButtonColor=false,Visible=false,ZIndex=190},gui)
+
+function Overlay.closeAll()
+    for _,n in ipairs(Overlay.chain) do if n.close then n.close() end end
+    Overlay.chain = {}
+    Overlay.catcher.Visible = false
+end
+function Overlay.push(n) Overlay.chain[#Overlay.chain+1]=n; Overlay.catcher.Visible=true end
+function Overlay.popFrom(depth)
+    for i=#Overlay.chain,depth+1,-1 do
+        local n = Overlay.chain[i]
+        if n and n.close then n.close() end
+        Overlay.chain[i]=nil
+    end
+    if #Overlay.chain==0 then Overlay.catcher.Visible=false end
+end
+Util.track(Overlay.catcher.Activated:Connect(function() Overlay.closeAll() end))
+
+--──────────────────────────── Watermark ───────────────────────────
+
+local Watermark = {}
+
+function Watermark.build()
+    local bar = Util.new("Frame",{AnchorPoint=Vector2.new(0.5,0),
+        Position=UDim2.new(0.5,0,0,Config.TopOffset),Size=UDim2.new(0,260,0,G.BarHeight),
+        BackgroundColor3=Theme.BarBg,BackgroundTransparency=1,BorderSizePixel=0,ZIndex=2},gui)
+    Util.round(bar,G.BarRadius)
+    local barStroke = Util.stroke(bar,Theme.BarStroke,Theme.BarStrokeA)
+
+    local gloss = Util.new("Frame",{Size=UDim2.new(1,0,1,0),BackgroundColor3=Theme.White,
+        BackgroundTransparency=0.94,BorderSizePixel=0,ZIndex=2},bar)
+    Util.round(gloss,G.BarRadius)
+    Util.new("UIGradient",{Rotation=90,Transparency=NumberSequence.new({
+        NumberSequenceKeypoint.new(0,0),NumberSequenceKeypoint.new(0.5,1),NumberSequenceKeypoint.new(1,1)})},gloss)
+
+    local glow = Glow.build(bar)
+
+    local row = Util.new("Frame",{Size=UDim2.new(1,0,1,0),BackgroundTransparency=1,ZIndex=6},bar)
+    Util.new("UIPadding",{PaddingLeft=UDim.new(0,G.PadX),PaddingRight=UDim.new(0,G.PadX)},row)
+    local layout = Util.new("UIListLayout",{FillDirection=Enum.FillDirection.Horizontal,
+        HorizontalAlignment=Enum.HorizontalAlignment.Left,VerticalAlignment=Enum.VerticalAlignment.Center,
+        SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,0)},row)
+
+    local order = 0
+    local function nextOrder() order+=1; return order end
+
+    local function slot(w,margin)
+        local outer = Util.new("Frame",{BackgroundTransparency=1,
+            Size=UDim2.new(0,w+(margin or 0),1,0),LayoutOrder=nextOrder(),ZIndex=7},row)
+        return Util.new("Frame",{BackgroundTransparency=1,Size=UDim2.new(0,w,1,0),ZIndex=7},outer)
+    end
+
+    local function metric(initial,color)
+        local w = Util.measure(initial)
+        local inner = slot(w,0)
+        local lbl = Util.new("TextLabel",{BackgroundTransparency=1,Size=UDim2.new(1,0,1,0),
+            Font=Theme.Font,Text=initial,TextColor3=color,TextSize=G.TextSize,
+            TextXAlignment=Enum.TextXAlignment.Center,TextYAlignment=Enum.TextYAlignment.Center,
+            TextWrapped=false,ZIndex=8},inner)
+        return {label=lbl,inner=inner,outer=inner.Parent,width=w}
+    end
+
+    local function setMetric(m,text)
+        if m.label.Text==text then return end
+        m.label.Text=text
+        local w = Util.measure(text)
+        if w==m.width then return end
+        m.width=w; m.inner.Size=UDim2.new(0,w,1,0); m.outer.Size=UDim2.new(0,w,1,0)
+    end
+
+    local function separator()
+        local outer = Util.new("Frame",{BackgroundTransparency=1,
+            Size=UDim2.new(0,Config.SepWidth+G.GapTight*2,1,0),LayoutOrder=nextOrder(),ZIndex=7},row)
+        Util.new("Frame",{AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.new(0.5,0,0.5,0),
+            Size=UDim2.new(0,Config.SepWidth,0,Config.SepHeight),BackgroundColor3=Theme.Sep,
+            BackgroundTransparency=Config.SepTransparency,BorderSizePixel=0,ZIndex=8},outer)
+    end
+
+    local gripInner = slot(8,G.GapNormal)
+    local gripDots = {}
+    for col=0,1 do for r=0,2 do
+        local d = Util.new("Frame",{AnchorPoint=Vector2.new(0,0.5),
+            Position=UDim2.new(0,col*4,0.5,(r-1)*4),Size=UDim2.new(0,2,0,2),
+            BackgroundColor3=Theme.Grip,BorderSizePixel=0,ZIndex=8},gripInner)
+        Util.roundFull(d); gripDots[#gripDots+1]=d
+    end end
+
+    metric("Player",Theme.Fg); separator()
+
+    local brandW = Util.measure("Vortex")
+    local pillW = brandW + G.PillPadX*2
+    local pillInner = slot(pillW,0)
+    local pill = Util.new("Frame",{AnchorPoint=Vector2.new(0,0.5),Position=UDim2.new(0,0,0.5,0),
+        Size=UDim2.new(0,pillW,0,G.PillHeight),BackgroundColor3=Theme.PillBg,BorderSizePixel=0,ZIndex=8},pillInner)
+    Util.round(pill,G.PillRadius); Util.stroke(pill,Theme.PillEdge,0.6)
+    Util.new("TextLabel",{BackgroundTransparency=1,Size=UDim2.new(1,0,1,0),Font=Theme.Font,
+        Text="Vortex",TextColor3=Theme.PillFg,TextSize=G.TextSize,
+        TextXAlignment=Enum.TextXAlignment.Center,TextYAlignment=Enum.TextYAlignment.Center,
+        TextWrapped=false,ZIndex=9},pill)
+
+    separator(); local fpsMetric = metric("60 FPS",Theme.Fg)
+    separator(); local clockMetric = metric("00:00:00",Theme.Fg)
+    separator(); local pingMetric = metric("000 ms",Theme.Muted)
+
+    local hitbox = Util.new("TextButton",{Size=UDim2.new(1,0,1,0),BackgroundTransparency=1,
+        Text="",AutoButtonColor=false,ZIndex=30},bar)
+
+    local lastW = 0
+    Util.track(layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+        local w = math.max(layout.AbsoluteContentSize.X+G.PadX*2,120)
+        if w~=lastW then lastW=w; bar.Size=UDim2.new(0,w,0,G.BarHeight) end
+    end))
+    do
+        local total=0
+        for _,c in ipairs(row:GetChildren()) do if c:IsA("Frame") then total+=c.Size.X.Offset end end
+        lastW = math.max(total+G.PadX*2,120)
+        bar.Size = UDim2.new(0,lastW,0,G.BarHeight)
+    end
+
+    return {bar=bar,stroke=barStroke,hitbox=hitbox,glow=glow,gripDots=gripDots,
+        fps=fpsMetric,clock=clockMetric,ping=pingMetric,setMetric=setMetric}
+end
+
+--──────────────────────────── Controls ────────────────────────────
+
+local Controls = {}
+Controls.fadeTargets = {}
+Controls.rows = {}
+Controls.anchors = {}
+Controls.activeSlider = nil
+Controls.activePicker = nil
+
+local function registerFade(o,p,b) Controls.fadeTargets[#Controls.fadeTargets+1]={obj=o,prop=p,base=b} end
+local function registerRow(card,o,h,g,l,k)
+    Controls.rows[#Controls.rows+1]={card=card,obj=o,height=h,gap=g or 0,
+        label=string.lower(l or ""),kind=k or "row"}
+end
+
+local function makeDots(parent,onActivate)
+    local btn = Util.new("TextButton",{AnchorPoint=Vector2.new(1,0.5),Position=UDim2.new(1,0,0.5,0),
+        Size=UDim2.new(0,Config.DotsButton,0,Config.DotsButton),BackgroundTransparency=1,
+        BorderSizePixel=0,Text="",AutoButtonColor=false,ZIndex=53},parent)
+    local scale = Util.new("UIScale",{Scale=1},btn)
+    local dots,halos = {},{}
+    for i=0,2 do
+        local halo = Util.new("Frame",{AnchorPoint=Vector2.new(0.5,0.5),
+            Position=UDim2.new(0.5,(i-1)*Config.DotStep,0.5,0),
+            Size=UDim2.new(0,Config.DotSize*Config.DotHaloScale,0,Config.DotSize*Config.DotHaloScale),
+            BackgroundColor3=Theme.DotHalo,BackgroundTransparency=1,BorderSizePixel=0,ZIndex=53},btn)
+        Util.roundFull(halo); halos[i+1]=halo
+        local d = Util.new("Frame",{AnchorPoint=Vector2.new(0.5,0.5),
+            Position=UDim2.new(0.5,(i-1)*Config.DotStep,0.5,0),
+            Size=UDim2.new(0,Config.DotSize,0,Config.DotSize),
+            BackgroundColor3=Theme.DotsIdle,BorderSizePixel=0,ZIndex=54},btn)
+        Util.roundFull(d); dots[i+1]=d
+    end
+    local api = {btn=btn,hot=false}
+    function api.setHot(v)
+        api.hot=v
+        for _,d in ipairs(dots) do
+            Util.tween(d,0.16,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,
+                {BackgroundColor3=v and Theme.DotsHot or Theme.DotsIdle})
+        end
+        for _,h in ipairs(halos) do
+            Util.tween(h,0.20,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,
+                {BackgroundTransparency=v and 0.42 or 1})
+        end
+    end
+    Util.track(btn.Activated:Connect(function()
+        scale.Scale=1.18
+        Util.tween(scale,0.22,Enum.EasingStyle.Back,Enum.EasingDirection.Out,{Scale=1})
+        if onActivate then onActivate(api) end
+    end))
+    return api
+end
+
+function Controls.section(card,parent,text)
+    local l = Util.new("TextLabel",{Size=UDim2.new(1,0,0,Config.LabelHeight+2),
+        BackgroundTransparency=1,Font=Theme.Font,Text=text,TextSize=Config.FontSection,
+        TextColor3=Theme.Fg,TextXAlignment=Enum.TextXAlignment.Left,
+        TextYAlignment=Enum.TextYAlignment.Center,ZIndex=45},parent)
+    registerFade(l,"TextTransparency",0)
+    registerRow(card,l,Config.LabelHeight+2,4,text,"section")
+    return l
+end
+
+local buildSubmenu
+
+function Controls.toggle(card,parent,text,state,subRows,depth)
+    depth = depth or 0
+    local holder = Util.new("Frame",{Size=UDim2.new(1,0,0,Config.RowHeight),
+        BackgroundTransparency=1,ZIndex=45},parent)
+    local hasDots = subRows~=nil
+    local rightBlock = T.W + (hasDots and (Config.RowGap+Config.DotsButton) or 0)
+
+    local lbl = Util.new("TextLabel",{Size=UDim2.new(1,-(rightBlock+Config.RowGap),1,0),
+        BackgroundTransparency=1,Font=Theme.FontMedium,Text=text,TextSize=Config.FontBody,
+        TextColor3=Theme.Muted,TextXAlignment=Enum.TextXAlignment.Left,
+        TextYAlignment=Enum.TextYAlignment.Center,ZIndex=46},holder)
+    registerFade(lbl,"TextTransparency",0)
+
+    local trackAlpha = state and Theme.ToggleOnA or Theme.ToggleOffA
+    local track = Util.new("Frame",{AnchorPoint=Vector2.new(1,0.5),
+        Position=UDim2.new(1,hasDots and -(Config.DotsButton+Config.RowGap) or 0,0.5,0),
+        Size=UDim2.new(0,T.W,0,T.H),BackgroundColor3=state and Theme.ToggleOn or Theme.ToggleOff,
+        BackgroundTransparency=trackAlpha,BorderSizePixel=0,ZIndex=46},holder)
+    Util.roundFull(track)
+    local tf = {obj=track,prop="BackgroundTransparency",base=trackAlpha}
+    Controls.fadeTargets[#Controls.fadeTargets+1]=tf
+
+    local knob = Util.new("Frame",{AnchorPoint=Vector2.new(0,0.5),
+        Position=UDim2.new(0,T.Inset+(state and T.Travel or 0),0.5,0),
+        Size=UDim2.new(0,T.Knob,0,T.Knob),BackgroundColor3=Theme.Knob,
+        BackgroundTransparency=0,BorderSizePixel=0,ZIndex=47},track)
+    Util.roundFull(knob); registerFade(knob,"BackgroundTransparency",0)
+
+    local hit = Util.new("TextButton",{Size=UDim2.new(1,hasDots and -(Config.DotsButton+Config.RowGap) or 0,1,0),
+        BackgroundTransparency=1,Text="",AutoButtonColor=false,ZIndex=52},holder)
+
+    local api = {value=state}
+    function api.set(v,animate)
+        api.value=v
+        local x = T.Inset+(v and T.Travel or 0)
+        local col = v and Theme.ToggleOn or Theme.ToggleOff
+        local a = v and Theme.ToggleOnA or Theme.ToggleOffA
+        tf.base=a
+        if animate then
+            Util.tween(knob,Config.ToggleTime,Enum.EasingStyle.Back,Enum.EasingDirection.Out,
+                {Position=UDim2.new(0,x,0.5,0)})
+            Util.tween(track,0.18,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,
+                {BackgroundColor3=col,BackgroundTransparency=a})
+        else
+            knob.Position=UDim2.new(0,x,0.5,0)
+            track.BackgroundColor3=col; track.BackgroundTransparency=a
+        end
+    end
+    Util.track(hit.Activated:Connect(function() api.set(not api.value,true) end))
+
+    if hasDots then
+        local dots
+        dots = makeDots(holder,function(d)
+            local myDepth = depth+1
+            if d.hot then Overlay.popFrom(myDepth-1); d.setHot(false); return end
+            Overlay.popFrom(myDepth-1); d.setHot(true)
+            local node = buildSubmenu(d.btn,subRows,myDepth,function() d.setHot(false) end)
+            Overlay.push(node)
+        end)
+        api.dots=dots
+    end
+
+    if card then registerRow(card,holder,Config.RowHeight,0,text,"toggle") end
+    return api
+end
+
+function Controls.dropdown(card,parent,text,options,index)
+    local holder = Util.new("Frame",{Size=UDim2.new(1,0,0,Config.DropdownHeight),
+        BackgroundColor3=Theme.FieldBg,BackgroundTransparency=Theme.FieldAlpha,
+        BorderSizePixel=0,ZIndex=45},parent)
+    Util.round(holder,4); Util.stroke(holder,Theme.CardEdge,0.72)
+    registerFade(holder,"BackgroundTransparency",Theme.FieldAlpha)
+
+    local lbl = Util.new("TextLabel",{Position=UDim2.new(0,7,0,0),Size=UDim2.new(1,-28,1,0),
+        BackgroundTransparency=1,Font=Theme.FontMedium,Text=options[index],TextSize=Config.FontBody,
+        TextColor3=Theme.Muted,TextXAlignment=Enum.TextXAlignment.Left,
+        TextYAlignment=Enum.TextYAlignment.Center,ZIndex=46},holder)
+    registerFade(lbl,"TextTransparency",0)
+
+    local chev = Icons.draw("chevron",holder,10,Theme.Muted)
+    chev.AnchorPoint=Vector2.new(1,0.5); chev.Position=UDim2.new(1,-6,0.5,0)
+    registerFade(chev,"ImageTransparency",0)
+
+    local menu = Util.new("Frame",{Size=UDim2.new(0,100,0,#options*Config.RowHeight+6),
+        BackgroundColor3=Theme.MenuBg,BackgroundTransparency=0,BorderSizePixel=0,
+        Visible=false,ZIndex=200},gui)
+    Util.round(menu,5); Util.stroke(menu,Theme.CardEdge,0.35)
+    Util.new("UIPadding",{PaddingTop=UDim.new(0,3),PaddingBottom=UDim.new(0,3)},menu)
+    Util.new("UIListLayout",{FillDirection=Enum.FillDirection.Vertical,
+        SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,0)},menu)
+
+    local api = {index=index,open=false,menu=menu,field=holder,label=lbl,options=options}
+    local items = {}
+    local function refresh()
+        for i,it in ipairs(items) do
+            local on = (i==api.index)
+            it.BackgroundTransparency = on and 0.35 or 1
+            it.BackgroundColor3 = on and Theme.MenuSelected or Theme.MenuHover
+            it.TextColor3 = on and Theme.Fg or Theme.Muted
+        end
+    end
+    for i,opt in ipairs(options) do
+        local item = Util.new("TextButton",{Size=UDim2.new(1,0,0,Config.RowHeight),
+            BackgroundColor3=Theme.MenuHover,BackgroundTransparency=1,Font=Theme.FontMedium,
+            Text=opt,TextSize=Config.FontBody,TextColor3=Theme.Muted,
+            TextXAlignment=Enum.TextXAlignment.Left,AutoButtonColor=false,LayoutOrder=i,ZIndex=201},menu)
+        Util.new("UIPadding",{PaddingLeft=UDim.new(0,8)},item)
+        items[i]=item
+        Util.track(item.Activated:Connect(function()
+            api.index=i; lbl.Text=opt; refresh(); Overlay.closeAll()
+        end))
+    end
+    refresh()
+
+    function api.select(i)
+        if not options[i] then return end
+        api.index=i; lbl.Text=options[i]; refresh()
+    end
+    function api.close() api.open=false; menu.Visible=false end
+
+    Util.track(Util.new("TextButton",{Size=UDim2.new(1,0,1,0),BackgroundTransparency=1,
+        Text="",AutoButtonColor=false,ZIndex=52},holder).Activated:Connect(function()
+        if api.open then Overlay.closeAll()
+        else Overlay.closeAll(); api.open=true; menu.Visible=true; Overlay.push(api) end
+    end))
+
+    Controls.anchors[#Controls.anchors+1]={node=menu,anchor=holder,mode="below",
+        visible=function() return api.open end}
+    registerRow(card,holder,Config.DropdownHeight,4,text.." "..table.concat(options," "),"dropdown")
+    return api
+end
+
+function Controls.slider(card,parent,text,valueText,frac,onChange)
+    local holder = Util.new("Frame",{Size=UDim2.new(1,0,0,Config.LabelHeight+3+Config.SliderTrack),
+        BackgroundTransparency=1,ZIndex=45},parent)
+    local lbl = Util.new("TextLabel",{Size=UDim2.new(1,0,0,Config.LabelHeight),
+        BackgroundTransparency=1,Font=Theme.FontMedium,Text=text,TextSize=Config.FontBody,
+        TextColor3=Theme.Muted,TextXAlignment=Enum.TextXAlignment.Left,
+        TextYAlignment=Enum.TextYAlignment.Center,ZIndex=46},holder)
+    registerFade(lbl,"TextTransparency",0)
+    local valLbl = Util.new("TextLabel",{Size=UDim2.new(1,0,0,Config.LabelHeight),
+        BackgroundTransparency=1,Font=Theme.Font,Text=valueText,TextSize=Config.FontBody,
+        TextColor3=Theme.Muted,TextXAlignment=Enum.TextXAlignment.Right,
+        TextYAlignment=Enum.TextYAlignment.Center,ZIndex=46},holder)
+    registerFade(valLbl,"TextTransparency",0)
+
+    local track = Util.new("Frame",{Position=UDim2.new(0,0,0,Config.LabelHeight+3),
+        Size=UDim2.new(1,0,0,Config.SliderTrack),BackgroundColor3=Theme.TrackBg,
+        BackgroundTransparency=Theme.TrackAlpha,BorderSizePixel=0,ZIndex=46},holder)
+    Util.roundFull(track); registerFade(track,"BackgroundTransparency",Theme.TrackAlpha)
+
+    local fill = Util.new("Frame",{Size=UDim2.new(frac,0,1,0),BackgroundColor3=Theme.Accent,
+        BackgroundTransparency=Theme.AccentA,BorderSizePixel=0,ZIndex=47},track)
+    Util.roundFull(fill); registerFade(fill,"BackgroundTransparency",Theme.AccentA)
+
+    local knob = Util.new("Frame",{AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.new(1,0,0.5,0),
+        Size=UDim2.new(0,7,0,7),BackgroundColor3=Theme.Knob,BackgroundTransparency=0,
+        BorderSizePixel=0,ZIndex=48},fill)
+    Util.roundFull(knob); registerFade(knob,"BackgroundTransparency",0)
+
+    local hit = Util.new("TextButton",{AnchorPoint=Vector2.new(0,0.5),Position=UDim2.new(0,0,0.5,0),
+        Size=UDim2.new(1,0,0,18),BackgroundTransparency=1,Text="",AutoButtonColor=false,ZIndex=52},track)
+
+    local api = {frac=frac,input=nil}
+    local function render()
+        fill.Size = UDim2.new(api.frac,0,1,0)
+        if onChange then onChange(api.frac,valLbl) end
+    end
+    local function apply(x)
+        local w = track.AbsoluteSize.X
+        if w<=0 then return end
+        api.frac = math.clamp((x-track.AbsolutePosition.X)/w,0,1)
+        render()
+    end
+    function api.set(v) api.frac = math.clamp(v,0,1); render() end
+
+    Util.track(hit.InputBegan:Connect(function(i)
+        if not isPress(i) or Controls.activeSlider or Controls.activePicker then return end
+        Controls.activeSlider=api; api.input=i; apply(i.Position.X)
+    end))
+    Util.track(UserInputService.InputChanged:Connect(function(i)
+        if Controls.activeSlider~=api or i~=api.input or not isMove(i) then return end
+        apply(i.Position.X)
+    end))
+    Util.track(UserInputService.InputEnded:Connect(function(i)
+        if Controls.activeSlider~=api or i~=api.input then return end
+        api.input=nil; Controls.activeSlider=nil
+    end))
+
+    registerRow(card,holder,Config.LabelHeight+3+Config.SliderTrack,8,text,"slider")
+    return api
+end
+
+buildSubmenu = function(anchorBtn,rowsSpec,depth,onClose)
+    local pad = Config.SubmenuPad
+    local h = #rowsSpec*Config.SubmenuRow + pad*2
+    local box = Util.new("Frame",{Size=UDim2.new(0,Config.SubmenuWidth,0,h),
+        BackgroundColor3=Theme.MenuBg,BackgroundTransparency=0,BorderSizePixel=0,
+        Visible=true,ZIndex=200+depth*4},gui)
+    Util.round(box,6); Util.stroke(box,Theme.CardEdge,0.32)
+    local scale = Util.new("UIScale",{Scale=0.94},box)
+    Util.tween(scale,0.20,Enum.EasingStyle.Back,Enum.EasingDirection.Out,{Scale=1})
+    local body = Util.new("Frame",{Position=UDim2.new(0,pad,0,pad),
+        Size=UDim2.new(1,-pad*2,1,-pad*2),BackgroundTransparency=1,ZIndex=201+depth*4},box)
+    local y=0
+    for _,spec in ipairs(rowsSpec) do
+        local rh = Util.new("Frame",{Position=UDim2.new(0,0,0,y),
+            Size=UDim2.new(1,0,0,Config.SubmenuRow),BackgroundTransparency=1,ZIndex=202+depth*4},body)
+        Controls.toggle(nil,rh,spec[1],spec[2] or false,spec[3],depth)
+        y+=Config.SubmenuRow
+    end
+    local node={}
+    function node.close() if box.Parent then box:Destroy() end; if onClose then onClose() end end
+    node.box=box
+    Controls.anchors[#Controls.anchors+1]={node=box,anchor=anchorBtn,mode="right",
+        visible=function() return box.Parent~=nil end, dead=function() return box.Parent==nil end}
+    return node
+end
+
+--──────────────────────────── Color picker ────────────────────────
+
+local function hsv(h,s,v) return Color3.fromHSV(h,s,v) end
+
+function Controls.colorPicker(card,parent,label,initial,onChange)
+    local holder = Util.new("Frame",{Size=UDim2.new(1,0,0,Config.RowHeight),
+        BackgroundTransparency=1,ZIndex=45},parent)
+
+    local lbl = Util.new("TextLabel",{Size=UDim2.new(1,-40,1,0),BackgroundTransparency=1,
+        Font=Theme.FontMedium,Text=label,TextSize=Config.FontBody,TextColor3=Theme.Muted,
+        TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center,ZIndex=46},holder)
+    registerFade(lbl,"TextTransparency",0)
+
+    local sw = Util.new("Frame",{AnchorPoint=Vector2.new(1,0.5),Position=UDim2.new(1,0,0.5,0),
+        Size=UDim2.new(0,Config.SwatchW,0,Config.SwatchH),BackgroundColor3=initial or Theme.White,
+        BackgroundTransparency=0,BorderSizePixel=0,ZIndex=46},holder)
+    Util.round(sw,3); Util.stroke(sw,Theme.CardEdge,0.5)
+    registerFade(sw,"BackgroundTransparency",0)
+
+    local api = {h=0.58,s=0.75,v=1,a=1,mode=1}
+
+    local PAD,GAP,RW = 8,14,138
+    local svSize = Config.PickerSV
+    local boxW = PAD + svSize + GAP + RW + PAD
+    local boxH = PAD + svSize + PAD
+    local rx = PAD + svSize + GAP
+
+    local box = Util.new("Frame",{Size=UDim2.new(0,boxW,0,boxH),
+        BackgroundColor3=Theme.MenuBg,BackgroundTransparency=0,BorderSizePixel=0,
+        Visible=false,ZIndex=210},gui)
+    Util.round(box,7); Util.stroke(box,Theme.CardEdge,0.3)
+    local boxScale = Util.new("UIScale",{Scale=1},box)
+
+    local sv = Util.new("Frame",{Position=UDim2.new(0,PAD,0,PAD),Size=UDim2.new(0,svSize,0,svSize),
+        BackgroundColor3=hsv(api.h,1,1),BorderSizePixel=0,ZIndex=211},box)
+    Util.round(sv,5)
+
+    local whiteLayer = Util.new("Frame",{Size=UDim2.new(1,0,1,0),BackgroundColor3=Theme.White,
+        BackgroundTransparency=0,BorderSizePixel=0,ZIndex=212},sv)
+    Util.round(whiteLayer,5)
+    Util.new("UIGradient",{Rotation=0,Transparency=NumberSequence.new({
+        NumberSequenceKeypoint.new(0,0),NumberSequenceKeypoint.new(1,1)})},whiteLayer)
+
+    local blackLayer = Util.new("Frame",{Size=UDim2.new(1,0,1,0),BackgroundColor3=Theme.Black,
+        BackgroundTransparency=0,BorderSizePixel=0,ZIndex=213},sv)
+    Util.round(blackLayer,5)
+    Util.new("UIGradient",{Rotation=90,Transparency=NumberSequence.new({
+        NumberSequenceKeypoint.new(0,1),NumberSequenceKeypoint.new(1,0)})},blackLayer)
+
+    Util.stroke(sv,Theme.CardEdge,0.55)
+
+    local K = Config.PickerKnob
+    local svTravel = svSize - K
+
+    local svKnob = Util.new("Frame",{AnchorPoint=Vector2.new(0.5,0.5),
+        Size=UDim2.new(0,K,0,K),BackgroundColor3=Theme.White,BorderSizePixel=0,ZIndex=215},sv)
+    Util.roundFull(svKnob); Util.stroke(svKnob,Theme.Black,0.7)
+    local svInner = Util.new("Frame",{AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.new(0.5,0,0.5,0),
+        Size=UDim2.new(1,-4,1,-4),BackgroundColor3=Theme.White,BorderSizePixel=0,ZIndex=216},svKnob)
+    Util.roundFull(svInner)
+
+    local svHit = Util.new("TextButton",{Size=UDim2.new(1,0,1,0),BackgroundTransparency=1,
+        Text="",AutoButtonColor=false,ZIndex=217},sv)
+
+    local modes = Util.new("Frame",{Position=UDim2.new(0,rx,0,PAD),Size=UDim2.new(0,RW,0,20),
+        BackgroundColor3=Theme.FieldBg,BackgroundTransparency=0.3,BorderSizePixel=0,ZIndex=211},box)
+    Util.round(modes,4)
+    local modeNames = {"Solid","Gradient","Rainbow"}
+    local modeBtns = {}
+    local mw = math.floor(RW/3)
+    for i,n in ipairs(modeNames) do
+        local w = (i==3) and (RW-mw*2) or mw
+        local b = Util.new("TextButton",{Position=UDim2.new(0,(i-1)*mw,0,0),
+            Size=UDim2.new(0,w,1,0),BackgroundColor3=Theme.Accent,
+            BackgroundTransparency=(i==1) and 0.1 or 1,BorderSizePixel=0,
+            Font=Theme.FontMedium,Text=n,TextSize=10,TextColor3=(i==1) and Theme.Fg or Theme.Dim,
+            AutoButtonColor=false,ZIndex=212},modes)
+        Util.round(b,4); modeBtns[i]=b
+    end
+
+    local function trackRow(y,title,valueText)
+        Util.new("TextLabel",{Position=UDim2.new(0,rx,0,y),Size=UDim2.new(0,RW,0,14),
+            BackgroundTransparency=1,Font=Theme.FontMedium,Text=title,TextSize=Config.FontBody,
+            TextColor3=Theme.Muted,TextXAlignment=Enum.TextXAlignment.Left,
+            TextYAlignment=Enum.TextYAlignment.Center,ZIndex=211},box)
+        local v = Util.new("TextLabel",{Position=UDim2.new(0,rx,0,y),Size=UDim2.new(0,RW,0,14),
+            BackgroundTransparency=1,Font=Theme.Font,Text=valueText,TextSize=Config.FontBody,
+            TextColor3=Theme.Muted,TextXAlignment=Enum.TextXAlignment.Right,
+            TextYAlignment=Enum.TextYAlignment.Center,ZIndex=212},box)
+        local tr = Util.new("Frame",{Position=UDim2.new(0,rx,0,y+17),
+            Size=UDim2.new(0,RW,0,Config.PickerTrackH),BackgroundColor3=Theme.TrackBg,
+            BackgroundTransparency=0.2,BorderSizePixel=0,ZIndex=211},box)
+        Util.round(tr,3)
+        return tr,v
+    end
+
+    local hueTrack,hueVal = trackRow(PAD+28,"Hue","209°")
+    Util.new("UIGradient",{Rotation=0,Color=ColorSequence.new({
+        ColorSequenceKeypoint.new(0.00,Color3.fromRGB(255,0,0)),
+        ColorSequenceKeypoint.new(0.17,Color3.fromRGB(255,255,0)),
+        ColorSequenceKeypoint.new(0.33,Color3.fromRGB(0,255,0)),
+        ColorSequenceKeypoint.new(0.50,Color3.fromRGB(0,255,255)),
+        ColorSequenceKeypoint.new(0.67,Color3.fromRGB(0,0,255)),
+        ColorSequenceKeypoint.new(0.83,Color3.fromRGB(255,0,255)),
+        ColorSequenceKeypoint.new(1.00,Color3.fromRGB(255,0,0)),
+    })},hueTrack)
+    Util.stroke(hueTrack,Theme.CardEdge,0.6)
+
+    local alphaTrack,alphaVal = trackRow(PAD+66,"Opacity","100%")
+    local alphaCover
+    do
+        local cell = Config.CheckerCell
+        local inner = Util.new("Frame",{Position=UDim2.new(0,1,0,1),Size=UDim2.new(1,-2,1,-2),
+            BackgroundTransparency=1,BorderSizePixel=0,ZIndex=212},alphaTrack)
+        local iw,ih = RW-2, Config.PickerTrackH-2
+        local cols,rows = math.ceil(iw/cell), math.ceil(ih/cell)
+        for cx=0,cols-1 do for cy=0,rows-1 do
+            local w = math.min(cell, iw-cx*cell)
+            local h = math.min(cell, ih-cy*cell)
+            if w>0 and h>0 then
+                Util.new("Frame",{Position=UDim2.new(0,cx*cell,0,cy*cell),Size=UDim2.new(0,w,0,h),
+                    BackgroundColor3=((cx+cy)%2==0) and Theme.CheckA or Theme.CheckB,
+                    BorderSizePixel=0,ZIndex=212},inner)
+            end
+        end end
+        alphaCover = Util.new("Frame",{Position=UDim2.new(0,1,0,1),Size=UDim2.new(1,-2,1,-2),
+            BackgroundColor3=Theme.White,BackgroundTransparency=0,BorderSizePixel=0,ZIndex=213},alphaTrack)
+        Util.round(alphaCover,2)
+        Util.new("UIGradient",{Rotation=0,Transparency=NumberSequence.new({
+            NumberSequenceKeypoint.new(0,1),NumberSequenceKeypoint.new(1,0)})},alphaCover)
+    end
+    Util.stroke(alphaTrack,Theme.CardEdge,0.6)
+
+    local trackTravel = RW - K
+    local function makeKnob(track)
+        local k = Util.new("Frame",{AnchorPoint=Vector2.new(0.5,0.5),
+            Size=UDim2.new(0,K,0,K),BackgroundColor3=Theme.White,BorderSizePixel=0,ZIndex=216},track)
+        Util.roundFull(k); Util.stroke(k,Theme.Black,0.7)
+        local inner = Util.new("Frame",{AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.new(0.5,0,0.5,0),
+            Size=UDim2.new(1,-4,1,-4),BackgroundColor3=Theme.Accent,BorderSizePixel=0,ZIndex=217},k)
+        Util.roundFull(inner)
+        return k,inner
+    end
+    local hueKnob,hueInner = makeKnob(hueTrack)
+    local alphaKnob,alphaInner = makeKnob(alphaTrack)
+
+    local hueHit = Util.new("TextButton",{AnchorPoint=Vector2.new(0,0.5),Position=UDim2.new(0,0,0.5,0),
+        Size=UDim2.new(1,0,0,18),BackgroundTransparency=1,Text="",AutoButtonColor=false,ZIndex=218},hueTrack)
+    local alphaHit = Util.new("TextButton",{AnchorPoint=Vector2.new(0,0.5),Position=UDim2.new(0,0,0.5,0),
+        Size=UDim2.new(1,0,0,18),BackgroundTransparency=1,Text="",AutoButtonColor=false,ZIndex=218},alphaTrack)
+
+    local function current() return hsv(api.h,api.s,api.v) end
+
+    local function push()
+        local c = current()
+        sw.BackgroundColor3 = c
+        sv.BackgroundColor3 = hsv(api.h,1,1)
+        svInner.BackgroundColor3 = c
+        hueInner.BackgroundColor3 = hsv(api.h,1,1)
+        alphaInner.BackgroundColor3 = c
+        alphaCover.BackgroundColor3 = c
+        svKnob.Position    = UDim2.fromOffset(K*0.5 + api.s*svTravel, K*0.5 + (1-api.v)*svTravel)
+        hueKnob.Position   = UDim2.fromOffset(K*0.5 + api.h*trackTravel, Config.PickerTrackH*0.5)
+        alphaKnob.Position = UDim2.fromOffset(K*0.5 + api.a*trackTravel, Config.PickerTrackH*0.5)
+        hueVal.Text   = string.format("%d°", math.floor(api.h*360+0.5))
+        alphaVal.Text = string.format("%d%%", math.floor(api.a*100+0.5))
+        if onChange then onChange(api,c) end
+    end
+    api.refresh = push
+
+    local function bindDrag(hit,applyFn)
+        local owner = {}
+        Util.track(hit.InputBegan:Connect(function(i)
+            if not isPress(i) or Controls.activePicker or Controls.activeSlider then return end
+            Controls.activePicker = owner
+            owner.input = i
+            applyFn(i.Position)
+        end))
+        Util.track(UserInputService.InputChanged:Connect(function(i)
+            if Controls.activePicker~=owner or i~=owner.input or not isMove(i) then return end
+            applyFn(i.Position)
+        end))
+        Util.track(UserInputService.InputEnded:Connect(function(i)
+            if Controls.activePicker~=owner or i~=owner.input then return end
+            owner.input=nil; Controls.activePicker=nil
+        end))
+    end
+
+    bindDrag(svHit,function(pos)
+        local ap = sv.AbsolutePosition
+        api.s = math.clamp((pos.X-ap.X-K*0.5)/svTravel,0,1)
+        api.v = 1-math.clamp((pos.Y-ap.Y-K*0.5)/svTravel,0,1)
+        push()
+    end)
+    bindDrag(hueHit,function(pos)
+        api.h = math.clamp((pos.X-hueTrack.AbsolutePosition.X-K*0.5)/trackTravel,0,1)
+        push()
+    end)
+    bindDrag(alphaHit,function(pos)
+        api.a = math.clamp((pos.X-alphaTrack.AbsolutePosition.X-K*0.5)/trackTravel,0,1)
+        push()
+    end)
+
+    local function paintModes()
+        for j,o in ipairs(modeBtns) do
+            o.BackgroundTransparency = (j==api.mode) and 0.1 or 1
+            o.TextColor3 = (j==api.mode) and Theme.Fg or Theme.Dim
+        end
+    end
+    for i,b in ipairs(modeBtns) do
+        Util.track(b.Activated:Connect(function()
+            api.mode=i
+            for j,o in ipairs(modeBtns) do
+                Util.tween(o,0.16,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,
+                    {BackgroundTransparency=(j==i) and 0.1 or 1})
+                Util.tween(o,0.16,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,
+                    {TextColor3=(j==i) and Theme.Fg or Theme.Dim})
+            end
+            push()
+        end))
+    end
+
+    api.open=false
+    function api.close() api.open=false; box.Visible=false end
+
+    Util.track(Util.new("TextButton",{Size=UDim2.new(1,0,1,0),BackgroundTransparency=1,
+        Text="",AutoButtonColor=false,ZIndex=52},holder).Activated:Connect(function()
+        if api.open then Overlay.closeAll()
+        else
+            Overlay.closeAll()
+            api.open=true; box.Visible=true
+            boxScale.Scale=0.95
+            Util.tween(boxScale,0.20,Enum.EasingStyle.Back,Enum.EasingDirection.Out,{Scale=1})
+            push(); Overlay.push(api)
+        end
+    end))
+
+    Controls.anchors[#Controls.anchors+1]={node=box,anchor=sw,mode="right",
+        visible=function() return api.open end}
+
+    paintModes()
+    push()
+    registerRow(card,holder,Config.RowHeight,0,label,"color")
+    return api
+end
+
+function Controls.reflow(query)
+    query = string.lower(query or "")
+    Overlay.closeAll()
+    local byCard = {}
+    for _,r in ipairs(Controls.rows) do
+        byCard[r.card]=byCard[r.card] or {}
+        table.insert(byCard[r.card],r)
+    end
+    for _,list in pairs(byCard) do
+        local has=false
+        for i=#list,1,-1 do
+            local r=list[i]
+            if r.kind=="section" then
+                r.visible = has or query==""
+                has=false
+            else
+                local m = (query=="") or string.find(r.label,query,1,true)~=nil
+                r.visible=m
+                if m then has=true end
+            end
+        end
+        local y=0
+        for _,r in ipairs(list) do
+            r.obj.Visible=r.visible
+            if r.visible then
+                r.obj.Position=UDim2.new(0,0,0,y)
+                y+=r.height+r.gap
+            end
+        end
+    end
+end
+
+--──────────────────────────── Panel ───────────────────────────────
+
+local Panel = {}
+
+function Panel.build()
+    local W = Config.PanelWidth
+    local H = math.floor(W*Config.PanelAspect+0.5)
+    local inset,railW,topH,gap = Config.PanelInset,Config.RailWidth,Config.TopBarHeight,Config.CardGap
+    local R,pad = Config.PanelRadius,Config.CardPad
+
+    local root = Util.new("Frame",{AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.new(0.5,0,0.5,0),
+        Size=UDim2.new(0,W,0,H),BackgroundColor3=Theme.PanelBg,BackgroundTransparency=1,
+        BorderSizePixel=0,Visible=false,ZIndex=40},gui)
+    Util.round(root,R)
+    local panelStroke = Util.stroke(root,Theme.PanelStroke,1)
+    local scale = Util.new("UIScale",{Scale=1},root)
+
+    local sheen = Util.new("Frame",{Size=UDim2.new(1,0,1,0),BackgroundColor3=Theme.White,
+        BackgroundTransparency=0.93,BorderSizePixel=0,ZIndex=41},root)
+    Util.round(sheen,R)
+    Util.new("UIGradient",{Rotation=90,Transparency=NumberSequence.new({
+        NumberSequenceKeypoint.new(0,0),NumberSequenceKeypoint.new(0.38,1),NumberSequenceKeypoint.new(1,1)})},sheen)
+
+    local handle = Util.new("TextButton",{Size=UDim2.new(1,0,0,inset+topH+inset),
+        BackgroundTransparency=1,Text="",AutoButtonColor=false,ZIndex=39},root)
+
+    local rail = Util.new("Frame",{Position=UDim2.new(0,inset,0,inset),
+        Size=UDim2.new(0,railW,1,-inset*2),BackgroundColor3=Theme.RailBg,
+        BackgroundTransparency=1,BorderSizePixel=0,ZIndex=42},root)
+    Util.round(rail,R-3)
+    Util.new("UIPadding",{PaddingTop=UDim.new(0,4),PaddingBottom=UDim.new(0,4),
+        PaddingLeft=UDim.new(0,4),PaddingRight=UDim.new(0,4)},rail)
+    Util.new("UIListLayout",{FillDirection=Enum.FillDirection.Vertical,
+        HorizontalAlignment=Enum.HorizontalAlignment.Center,VerticalAlignment=Enum.VerticalAlignment.Top,
+        SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,6)},rail)
+
+    local railSlots,railStrokes,railIcons = {},{},{}
+    local slotSize = railW-8
+    for i,name in ipairs(Config.RailIcons) do
+        local active = (i==Config.RailActiveIndex)
+        local s = Util.new("TextButton",{Size=UDim2.new(0,slotSize,0,slotSize),
+            BackgroundColor3=active and Theme.Accent or Theme.SlotBg,BackgroundTransparency=1,
+            BorderSizePixel=0,Text="",AutoButtonColor=false,LayoutOrder=i,ZIndex=43},rail)
+        Util.round(s,7)
+        railSlots[i]=s; railStrokes[i]=Util.stroke(s,Theme.CardEdge,1)
+        railIcons[i]=Icons.draw(name,s,Config.IconSize,active and Theme.IconActive or Theme.IconIdle)
+    end
+
+    local contentX = inset+railW+inset
+    local contentW = W-contentX-inset
+    local searchSize = topH
+
+    local tabBar = Util.new("Frame",{Position=UDim2.new(0,contentX,0,inset),
+        Size=UDim2.new(0,contentW-searchSize-gap,0,topH),BackgroundColor3=Theme.RailBg,
+        BackgroundTransparency=1,BorderSizePixel=0,ZIndex=42},root)
+    Util.round(tabBar,R-3)
+
+    local tabW = math.floor((contentW-searchSize-gap)/#Config.Tabs)
+    local tabs,tabLabels = {},{}
+    for i,name in ipairs(Config.Tabs) do
+        local active = (i==Config.ActiveTab)
+        local t = Util.new("TextButton",{Position=UDim2.new(0,(i-1)*tabW,0,0),
+            Size=UDim2.new(0,tabW,1,0),BackgroundColor3=Theme.Accent,
+            BackgroundTransparency=active and Theme.AccentA or 1,BorderSizePixel=0,
+            Text="",AutoButtonColor=false,ZIndex=43},tabBar)
+        Util.round(t,R-4); tabs[i]=t
+        tabLabels[i]=Util.new("TextLabel",{Size=UDim2.new(1,0,1,0),BackgroundTransparency=1,
+            Font=Theme.Font,Text=name,TextSize=Config.FontTab,
+            TextColor3=active and Theme.AccentFg or Theme.Dim,
+            TextXAlignment=Enum.TextXAlignment.Center,TextYAlignment=Enum.TextYAlignment.Center,ZIndex=44},t)
+    end
+
+    local searchBox = Util.new("TextBox",{Position=UDim2.new(0,8,0,0),Size=UDim2.new(1,-30,1,0),
+        BackgroundTransparency=1,Font=Theme.FontMedium,Text="",PlaceholderText="поиск по функциям…",
+        PlaceholderColor3=Theme.Dim,TextColor3=Theme.Fg,TextSize=Config.FontBody,
+        TextXAlignment=Enum.TextXAlignment.Left,ClearTextOnFocus=false,Visible=false,ZIndex=48},tabBar)
+
+    local clearBtn = Util.new("TextButton",{AnchorPoint=Vector2.new(1,0.5),Position=UDim2.new(1,-6,0.5,0),
+        Size=UDim2.new(0,14,0,14),BackgroundTransparency=1,Font=Theme.Font,Text="×",TextSize=14,
+        TextColor3=Theme.Dim,AutoButtonColor=false,Visible=false,ZIndex=49},tabBar)
+
+    local search = Util.new("TextButton",{Position=UDim2.new(0,contentX+contentW-searchSize,0,inset),
+        Size=UDim2.new(0,searchSize,0,searchSize),BackgroundColor3=Theme.RailBg,
+        BackgroundTransparency=1,BorderSizePixel=0,Text="",AutoButtonColor=false,ZIndex=42},root)
+    Util.round(search,R-3)
+    local searchIcon = Icons.draw("search",search,searchSize-8,Theme.IconIdle)
+
+    local cardY = inset+topH+inset
+    local cardH = H-cardY-inset
+    local cardW = math.floor((contentW-gap)/2)
+
+    local cards,cardStrokes,cardSheens,cardBodies = {},{},{},{}
+    for i=0,1 do
+        local card = Util.new("Frame",{Position=UDim2.new(0,contentX+i*(cardW+gap),0,cardY),
+            Size=UDim2.new(0,cardW,0,cardH),BackgroundColor3=Theme.CardBg,
+            BackgroundTransparency=1,BorderSizePixel=0,ZIndex=42},root)
+        Util.round(card,R-3)
+        cards[i+1]=card; cardStrokes[i+1]=Util.stroke(card,Theme.CardEdge,1)
+        local cs = Util.new("Frame",{Size=UDim2.new(1,0,1,0),BackgroundColor3=Theme.White,
+            BackgroundTransparency=0.965,BorderSizePixel=0,ZIndex=43},card)
+        Util.round(cs,R-3)
+        Util.new("UIGradient",{Rotation=90,Transparency=NumberSequence.new({
+            NumberSequenceKeypoint.new(0,0),NumberSequenceKeypoint.new(0.3,1),NumberSequenceKeypoint.new(1,1)})},cs)
+        cardSheens[i+1]=cs
+        cardBodies[i+1]=Util.new("Frame",{Position=UDim2.new(0,pad,0,pad),
+            Size=UDim2.new(1,-pad*2,1,-pad*2),BackgroundTransparency=1,ZIndex=44},card)
+    end
+
+    local L,Rc = cardBodies[1],cardBodies[2]
+
+    Controls.section(1,L,"Test")
+    local aim = Controls.toggle(1,L,"Включить Test",false,{
+        {"Плавность",true,{{"Микро-коррекция",false},{"Предсказание",true}}},
+        {"Игнор тимы",false},{"Только в прицеле",false},
+    })
+    local bone = Controls.dropdown(1,L,"Кость Test",{"Голова","Шея","Грудь","Таз"},1)
+    local fov = Controls.slider(1,L,"Угол обзора","45°",0.125,function(f,l)
+        if l and l:IsA("TextLabel") then l.Text=string.format("%d°",math.floor(f*360+0.5)) end end)
+    local speed = Controls.slider(1,L,"Скорость Test","8.0",0.40,function(f,l)
+        if l and l:IsA("TextLabel") then l.Text=string.format("%.1f",f*20) end end)
+
+    Controls.section(2,Rc,"Test · цвет")
+    local picker = Controls.colorPicker(2,Rc,"Цвет Test",Theme.White)
+    local vis = Controls.toggle(2,Rc,"Проверка видимости",false,{{"Рейкаст",true},{"Прозрачные стены",false}})
+    local circ = Controls.toggle(2,Rc,"Рисовать круг",false,{{"Толщина 1px",true},{"Заливка",false}})
+    local shoot = Controls.toggle(2,Rc,"Авто-простел",false)
+    local aim2 = Controls.toggle(2,Rc,"Авто-прицел",false)
+    local duck = Controls.toggle(2,Rc,"Авто-присед",false)
+
+    Controls.reflow("")
+
+    local state = {aim=aim,bone=bone,fov=fov,speed=speed,picker=picker,
+        visible=vis,circle=circ,autoShoot=shoot,autoAim=aim2,autoCrouch=duck}
+
+    local cfgLeft = Util.new("Frame",{Size=UDim2.new(1,0,1,0),BackgroundTransparency=1,
+        Visible=false,ZIndex=45},L)
+    local cfgRight = Util.new("Frame",{Size=UDim2.new(1,0,1,0),BackgroundTransparency=1,
+        Visible=false,ZIndex=45},Rc)
+
+    local function header(parent,text,y)
+        return Util.new("TextLabel",{Position=UDim2.new(0,0,0,y or 0),Size=UDim2.new(1,0,0,16),
+            BackgroundTransparency=1,Font=Theme.Font,Text=text,TextSize=Config.FontSection,
+            TextColor3=Theme.Fg,TextXAlignment=Enum.TextXAlignment.Left,
+            TextYAlignment=Enum.TextYAlignment.Center,ZIndex=46},parent)
+    end
+
+    header(cfgLeft,"Сохранённые",0)
+    local listScroll = Util.new("ScrollingFrame",{Position=UDim2.new(0,0,0,20),
+        Size=UDim2.new(1,0,1,-20),BackgroundTransparency=1,BorderSizePixel=0,
+        ScrollBarThickness=2,ScrollBarImageColor3=Theme.CardEdge,
+        CanvasSize=UDim2.new(0,0,0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ZIndex=46},cfgLeft)
+    Util.new("UIListLayout",{FillDirection=Enum.FillDirection.Vertical,
+        SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,5)},listScroll)
+
+    header(cfgRight,"Сохранить",0)
+
+    local nameBox = Util.new("TextBox",{Position=UDim2.new(0,0,0,20),Size=UDim2.new(1,0,0,22),
+        BackgroundColor3=Theme.FieldBg,BackgroundTransparency=0.3,BorderSizePixel=0,
+        Font=Theme.FontMedium,Text="",PlaceholderText="имя конфига",
+        PlaceholderColor3=Theme.Dim,TextColor3=Theme.Fg,TextSize=Config.FontBody,
+        TextXAlignment=Enum.TextXAlignment.Left,ClearTextOnFocus=false,ZIndex=46},cfgRight)
+    Util.round(nameBox,4); Util.stroke(nameBox,Theme.CardEdge,0.72)
+    Util.new("UIPadding",{PaddingLeft=UDim.new(0,7)},nameBox)
+
+    local function cfgButton(y,text,icon)
+        local b = Util.new("TextButton",{Position=UDim2.new(0,0,0,y),Size=UDim2.new(1,0,0,24),
+            BackgroundColor3=Theme.FieldBg,BackgroundTransparency=0.25,BorderSizePixel=0,
+            Font=Theme.Font,Text=text,TextSize=Config.FontBody,TextColor3=Theme.Fg,
+            AutoButtonColor=false,ZIndex=46},cfgRight)
+        Util.round(b,4); Util.stroke(b,Theme.CardEdge,0.6)
+        if icon then
+            local ic = Icons.draw(icon,b,12,Theme.Fg)
+            ic.AnchorPoint=Vector2.new(0,0.5); ic.Position=UDim2.new(0,8,0.5,0)
+        end
+        return b
+    end
+
+    local saveBtn   = cfgButton(48,"Сохранить новый","save")
+    local overBtn   = cfgButton(77,"Перезаписать","refresh")
+    local renameBtn = cfgButton(106,"Переименовать","pencil")
+
+    local statusLbl = Util.new("TextLabel",{Position=UDim2.new(0,0,0,136),Size=UDim2.new(1,0,0,28),
+        BackgroundTransparency=1,Font=Theme.FontMedium,Text="",TextSize=10,TextColor3=Theme.Muted,
+        TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,
+        TextWrapped=true,ZIndex=46},cfgRight)
+
+    Util.new("TextLabel",{Position=UDim2.new(0,0,1,-30),Size=UDim2.new(1,0,0,30),
+        BackgroundTransparency=1,Font=Theme.FontMedium,
+        Text=string.format("%s\nUserId %d", LocalPlayer.Name, LocalPlayer.UserId),
+        TextSize=9,TextColor3=Theme.Dim,TextXAlignment=Enum.TextXAlignment.Left,
+        TextYAlignment=Enum.TextYAlignment.Bottom,TextWrapped=true,ZIndex=46},cfgRight)
+
+    local selectedId, rowButtons = nil, {}
+
+    local function setStatus(msg,good)
+        statusLbl.Text = msg or ""
+        statusLbl.TextColor3 = good and Theme.Good or (msg~="" and Theme.Warn or Theme.Muted)
+    end
+
+    local function collect()
+        return {
+            aim=state.aim.value, visible=state.visible.value, circle=state.circle.value,
+            autoShoot=state.autoShoot.value, autoAim=state.autoAim.value, autoCrouch=state.autoCrouch.value,
+            fov=state.fov.frac, speed=state.speed.frac,
+            hue=state.picker.h, sat=state.picker.s, val=state.picker.v, alpha=state.picker.a,
+            bone=state.bone.index, colorMode=state.picker.mode,
+        }
+    end
+
+    local function applyData(d)
+        if type(d)~="table" then return end
+        state.aim.set(d.aim==true,true)
+        state.visible.set(d.visible==true,true)
+        state.circle.set(d.circle==true,true)
+        state.autoShoot.set(d.autoShoot==true,true)
+        state.autoAim.set(d.autoAim==true,true)
+        state.autoCrouch.set(d.autoCrouch==true,true)
+        if tonumber(d.fov) then state.fov.set(tonumber(d.fov)) end
+        if tonumber(d.speed) then state.speed.set(tonumber(d.speed)) end
+        if tonumber(d.bone) then state.bone.select(math.floor(tonumber(d.bone))) end
+        local p = state.picker
+        if tonumber(d.hue) then p.h=tonumber(d.hue) end
+        if tonumber(d.sat) then p.s=tonumber(d.sat) end
+        if tonumber(d.val) then p.v=tonumber(d.val) end
+        if tonumber(d.alpha) then p.a=tonumber(d.alpha) end
+        if tonumber(d.colorMode) then p.mode=math.clamp(math.floor(tonumber(d.colorMode)),1,3) end
+        p.refresh()
+    end
+
+    local function selectEntry(id)
+        selectedId=id
+        for rid,btn in pairs(rowButtons) do
+            Util.tween(btn,0.16,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,
+                {BackgroundTransparency=(rid==id) and 0.12 or 0.4})
+        end
+    end
+
+    local renderList
+    renderList = function()
+        for _,c in ipairs(listScroll:GetChildren()) do
+            if c:IsA("Frame") then c:Destroy() end
+        end
+        rowButtons={}
+
+        if not Store.available then
+            local w = Util.new("Frame",{Size=UDim2.new(1,0,0,56),BackgroundTransparency=1,ZIndex=47},listScroll)
+            Util.new("TextLabel",{Size=UDim2.new(1,0,1,0),BackgroundTransparency=1,
+                Font=Theme.FontMedium,Text="экзекьютор без writefile — сохранять некуда",
+                TextSize=10,TextColor3=Theme.Warn,TextWrapped=true,
+                TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center,
+                ZIndex=48},w)
+            return
+        end
+
+        local entries = Store.list()
+        if #entries==0 then
+            local e = Util.new("Frame",{Size=UDim2.new(1,0,0,40),BackgroundTransparency=1,ZIndex=47},listScroll)
+            Util.new("TextLabel",{Size=UDim2.new(1,0,1,0),BackgroundTransparency=1,
+                Font=Theme.FontMedium,Text="пока пусто",TextSize=Config.FontBody,TextColor3=Theme.Dim,
+                TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center,ZIndex=48},e)
+            return
+        end
+
+        for i,e in ipairs(entries) do
+            local row = Util.new("Frame",{Size=UDim2.new(1,-4,0,40),BackgroundColor3=Theme.FieldBg,
+                BackgroundTransparency=0.4,BorderSizePixel=0,LayoutOrder=i,ZIndex=47},listScroll)
+            Util.round(row,5); Util.stroke(row,Theme.CardEdge,0.7)
+            rowButtons[e.id]=row
+
+            local hit = Util.new("TextButton",{Size=UDim2.new(1,-52,1,0),BackgroundTransparency=1,
+                Text="",AutoButtonColor=false,ZIndex=48},row)
+
+            Util.new("TextLabel",{Position=UDim2.new(0,8,0,4),Size=UDim2.new(1,-62,0,14),
+                BackgroundTransparency=1,Font=Theme.Font,Text=e.name,TextSize=Config.FontBody,
+                TextColor3=Theme.Fg,TextXAlignment=Enum.TextXAlignment.Left,
+                TextTruncate=Enum.TextTruncate.AtEnd,ZIndex=49},row)
+
+            Util.new("TextLabel",{Position=UDim2.new(0,8,0,20),Size=UDim2.new(1,-62,0,14),
+                BackgroundTransparency=1,Font=Theme.FontMedium,
+                Text=os.date("%d.%m %H:%M", e.updated or e.created),TextSize=10,TextColor3=Theme.Dim,
+                TextXAlignment=Enum.TextXAlignment.Left,ZIndex=49},row)
+
+            local loadBtn = Util.new("TextButton",{AnchorPoint=Vector2.new(1,0.5),
+                Position=UDim2.new(1,-28,0.5,0),Size=UDim2.new(0,22,0,30),BackgroundTransparency=1,
+                Text="",AutoButtonColor=false,ZIndex=50},row)
+            Icons.draw("load",loadBtn,13,Theme.Muted)
+
+            local delBtn = Util.new("TextButton",{AnchorPoint=Vector2.new(1,0.5),
+                Position=UDim2.new(1,-5,0.5,0),Size=UDim2.new(0,22,0,30),BackgroundTransparency=1,
+                Text="",AutoButtonColor=false,ZIndex=50},row)
+            Icons.draw("trash",delBtn,12,Theme.Muted)
+
+            Util.track(hit.Activated:Connect(function() selectEntry(e.id) end))
+            Util.track(loadBtn.Activated:Connect(function()
+                local d = Store.get(e.id)
+                if d then applyData(d); selectEntry(e.id); setStatus("загружен: "..e.name,true)
+                else setStatus("конфиг пропал",false) end
+            end))
+            Util.track(delBtn.Activated:Connect(function()
+                if Store.delete(e.id) then
+                    if selectedId==e.id then selectedId=nil end
+                    renderList(); setStatus("удалён",true)
+                end
+            end))
+        end
+    end
+
+    Util.track(saveBtn.Activated:Connect(function()
+        local id,err = Store.save(nameBox.Text,collect())
+        if id then
+            nameBox.Text=""; renderList(); selectEntry(id); setStatus("сохранён",true)
+        else setStatus(err or "не сохранилось",false) end
+    end))
+    Util.track(overBtn.Activated:Connect(function()
+        if not selectedId then setStatus("выбери конфиг слева",false) return end
+        local ok,err = Store.overwrite(selectedId,collect())
+        setStatus(ok and "перезаписан" or err, ok)
+        if ok then renderList() end
+    end))
+    Util.track(renameBtn.Activated:Connect(function()
+        if not selectedId then setStatus("выбери конфиг слева",false) return end
+        local ok,err = Store.rename(selectedId,nameBox.Text)
+        if ok then nameBox.Text=""; renderList(); setStatus("переименован",true)
+        else setStatus(err,false) end
+    end))
+
+    renderList()
+
+    local showTab
+    showTab = function(idx)
+        Config.ActiveTab = idx
+        Overlay.closeAll()
+        local isCfg = (idx==2)
+        for _,r in ipairs(Controls.rows) do r.obj.Visible = not isCfg end
+        cfgLeft.Visible = isCfg
+        cfgRight.Visible = isCfg
+        if isCfg then renderList() else Controls.reflow(searchBox.Text) end
+        for i,t in ipairs(tabs) do
+            local on = (i==idx)
+            Util.tween(t,0.18,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,
+                {BackgroundTransparency=on and Theme.AccentA or 1})
+            Util.tween(tabLabels[i],0.18,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,
+                {TextColor3=on and Theme.AccentFg or Theme.Dim})
+        end
+    end
+    for i,t in ipairs(tabs) do Util.track(t.Activated:Connect(function() showTab(i) end)) end
+
+    local searchOpen = false
+    Util.track(search.Activated:Connect(function()
+        searchOpen = not searchOpen
+        Overlay.closeAll()
+        if searchOpen then
+            searchBox.Visible=true; searchBox.Text=""; clearBtn.Visible=false
+            for _,l in ipairs(tabLabels) do Util.tween(l,0.16,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,{TextTransparency=1}) end
+            for _,t in ipairs(tabs) do Util.tween(t,0.16,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,{BackgroundTransparency=1}) end
+            searchBox:CaptureFocus()
+        else
+            searchBox:ReleaseFocus(); searchBox.Visible=false; clearBtn.Visible=false
+            if Config.ActiveTab==1 then Controls.reflow("") end
+            for _,l in ipairs(tabLabels) do Util.tween(l,0.16,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,{TextTransparency=0}) end
+            for i,t in ipairs(tabs) do
+                Util.tween(t,0.16,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,
+                    {BackgroundTransparency=(i==Config.ActiveTab) and Theme.AccentA or 1})
+            end
+        end
+        Util.tween(searchIcon,0.16,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,
+            {ImageColor3=searchOpen and Theme.Accent or Theme.IconIdle})
+    end))
+    Util.track(searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+        clearBtn.Visible = #searchBox.Text>0
+        if Config.ActiveTab==1 then Controls.reflow(searchBox.Text) end
+    end))
+    Util.track(clearBtn.Activated:Connect(function() searchBox.Text=""; searchBox:CaptureFocus() end))
+
+    -- rail: update the LIVE active index and tween color AND transparency together,
+    -- otherwise the chosen slot keeps SlotAlpha and looks dimmer than the first one
+    for i,s in ipairs(railSlots) do
+        Util.track(s.Activated:Connect(function()
+            Overlay.closeAll()
+            Config.RailActiveIndex = i
+            for j,o in ipairs(railSlots) do
+                local on = (j==i)
+                Util.tween(o,0.20,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,{
+                    BackgroundColor3 = on and Theme.Accent or Theme.SlotBg,
+                    BackgroundTransparency = on and Theme.AccentA or Theme.SlotAlpha,
+                })
+                if railIcons[j] then
+                    Util.tween(railIcons[j],0.20,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,{
+                        ImageColor3 = on and Theme.IconActive or Theme.IconIdle})
+                end
+            end
+            showTab(i==5 and 2 or 1)
+        end))
+    end
+
+    return {root=root,stroke=panelStroke,sheen=sheen,scale=scale,handle=handle,
+        rail=rail,railSlots=railSlots,railStrokes=railStrokes,railIcons=railIcons,
+        tabBar=tabBar,tabs=tabs,tabLabels=tabLabels,search=search,searchIcon=searchIcon,
+        searchBox=searchBox,clearBtn=clearBtn,cards=cards,cardStrokes=cardStrokes,
+        cardSheens=cardSheens,cardBodies=cardBodies,state=state,width=W,height=H}
+end
+
+--──────────────────────────── build ───────────────────────────────
+
+Blur.init()
+local wm = Watermark.build()
+local panel = Panel.build()
+
+--──────────────────────────── viewport / fit ──────────────────────
+
+local Viewport = Vector2.new(1280,720)
+local panelFit = 1
+
+local function computeFit()
+    panelFit = math.min(
+        Config.PanelMaxScale,
+        (Viewport.X*0.94)/panel.width,
+        (Viewport.Y*0.86)/panel.height)
+end
+
+do
+    local cam = workspace.CurrentCamera
+    if cam then
+        Viewport = cam.ViewportSize
+        Util.track(cam:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+            Viewport = cam.ViewportSize
+            computeFit()
+            panel.scale.Scale = panelFit
+        end))
+    end
+end
+
+computeFit()
+panel.scale.Scale = panelFit
+
+if Config.AutoDpi then
+    local s=1
+    if Viewport.Y>=1400 then s=1.35 elseif Viewport.Y>=1000 then s=1.15 end
+    if s>1 then Util.new("UIScale",{Scale=s},wm.bar) end
+end
+
+--──────────────────────────── Motion ──────────────────────────────
+
+local Motion = {barTarget=nil,panelTarget=Vector2.new(0,0),panelCurrent=Vector2.new(0,0),panelRise=0}
+
+local function clampPanel(v)
+    local hw,hh = panel.width*panelFit*0.5, panel.height*panelFit*0.5
+    local mx = Viewport.X*0.5-Config.EdgeMargin+hw
+    local my = Viewport.Y*0.5-Config.EdgeMargin+hh
+    return Vector2.new(math.clamp(v.X,-mx,mx),math.clamp(v.Y,-my,my))
+end
+
+Util.track(RunService.RenderStepped:Connect(function(dt)
+    if not Util.alive then return end
+    if Motion.barTarget then
+        local p = wm.bar.Position
+        local cur = Vector2.new(p.X.Offset,p.Y.Offset)
+        local nxt = cur:Lerp(Motion.barTarget,Util.alpha(dt,Config.DragHalfLife))
+        if (nxt-Motion.barTarget).Magnitude<0.2 then nxt=Motion.barTarget; Motion.barTarget=nil end
+        wm.bar.Position = UDim2.new(0.5,nxt.X,0,nxt.Y)
+    end
+    Motion.panelTarget = clampPanel(Motion.panelTarget)
+    Motion.panelCurrent = Motion.panelCurrent:Lerp(Motion.panelTarget,Util.alpha(dt,Config.PanelDragHalfLife))
+    Motion.panelRise += (0-Motion.panelRise)*Util.alpha(dt,Config.RiseHalfLife)
+    if math.abs(Motion.panelRise)<0.05 then Motion.panelRise=0 end
+    panel.root.Position = UDim2.new(0.5,Motion.panelCurrent.X,0.5,Motion.panelCurrent.Y+Motion.panelRise)
+end))
+
+RunService:BindToRenderStep("VortexOverlay",Enum.RenderPriority.Camera.Value+1,function()
+    if not Util.alive then return end
+    for i=#Controls.anchors,1,-1 do
+        local a = Controls.anchors[i]
+        if a.dead and a.dead() then table.remove(Controls.anchors,i)
+        elseif a.anchor and a.anchor.Parent and a.visible() then
+            local ap,as = a.anchor.AbsolutePosition,a.anchor.AbsoluteSize
+            local ns = a.node.AbsoluteSize
+            local x,y
+            if a.mode=="below" then
+                x,y = ap.X, ap.Y+as.Y+3
+                a.node.Size = UDim2.new(0,as.X,0,a.node.Size.Y.Offset)
+            else
+                x,y = ap.X+as.X+6, ap.Y-4
+                if x+ns.X>Viewport.X-8 then x = ap.X-ns.X-6 end
+                if x<8 then x=8 end
+                if y+ns.Y>Viewport.Y-8 then y = Viewport.Y-8-ns.Y end
+                if y<8 then y=8 end
+            end
+            a.node.Position = UDim2.fromOffset(math.floor(x+0.5),math.floor(y+0.5))
+        end
+    end
+end)
+
+--──────────────────────────── App ─────────────────────────────────
+
+local App = {open=false,busy=false,proxies={}}
+
+local function applyGroup(g,a)
+    if g==0 then
+        veil.BackgroundTransparency = 1-Config.VeilAlpha*(1-a)
+        panel.root.BackgroundTransparency = Theme.PanelAlpha+(1-Theme.PanelAlpha)*a
+        panel.stroke.Transparency = Theme.PanelStrokeA+(1-Theme.PanelStrokeA)*a
+        panel.sheen.BackgroundTransparency = 0.93+(1-0.93)*a
+    elseif g==1 then
+        panel.rail.BackgroundTransparency = Theme.RailAlpha+(1-Theme.RailAlpha)*a
+        for i,s in ipairs(panel.railSlots) do
+            local base = (i==Config.RailActiveIndex) and Theme.AccentA or Theme.SlotAlpha
+            s.BackgroundTransparency = base+(1-base)*a
+            panel.railStrokes[i].Transparency = Theme.CardEdgeA+(1-Theme.CardEdgeA)*a
+            if panel.railIcons[i] then panel.railIcons[i].ImageTransparency=a end
+        end
+    elseif g==2 then
+        panel.tabBar.BackgroundTransparency = Theme.RailAlpha+(1-Theme.RailAlpha)*a
+        panel.search.BackgroundTransparency = Theme.RailAlpha+(1-Theme.RailAlpha)*a
+        if panel.searchIcon then panel.searchIcon.ImageTransparency=a end
+        panel.searchBox.TextTransparency=a; panel.clearBtn.TextTransparency=a
+        for i,t in ipairs(panel.tabs) do
+            local base = (i==Config.ActiveTab) and Theme.AccentA or 1
+            t.BackgroundTransparency = base+(1-base)*a
+            panel.tabLabels[i].TextTransparency=a
+        end
+    elseif g==3 then
+        for i,c in ipairs(panel.cards) do
+            c.BackgroundTransparency = Theme.CardAlpha+(1-Theme.CardAlpha)*a
+            panel.cardStrokes[i].Transparency = Theme.CardEdgeA+(1-Theme.CardEdgeA)*a
+            panel.cardSheens[i].BackgroundTransparency = 0.965+(1-0.965)*a
+        end
+        for _,f in ipairs(Controls.fadeTargets) do
+            if f.obj and f.obj.Parent then f.obj[f.prop]=f.base+(1-f.base)*a end
+        end
+    end
+end
+
+local function clearProxies()
+    for _,p in ipairs(App.proxies) do p:Destroy() end
+    App.proxies={}
+end
+
+local function runFade(open,onDone)
+    clearProxies()
+    local lastGroup = open and 3 or 0
+    for g=0,3 do
+        local di = open and g or (3-g)
+        local p = Util.new("NumberValue",{Value=open and 1 or 0})
+        Util.track(p:GetPropertyChangedSignal("Value"):Connect(function() applyGroup(g,p.Value) end))
+        App.proxies[#App.proxies+1]=p
+        local t = Util.tween(p, open and Config.OpenTime or Config.CloseTime,
+            open and Enum.EasingStyle.Quint or Enum.EasingStyle.Quart,
+            open and Enum.EasingDirection.Out or Enum.EasingDirection.In,
+            {Value=open and 0 or 1}, di*Config.StaggerStep)
+        if g==lastGroup then t.Completed:Connect(function() if onDone then onDone() end end) end
+    end
+end
+
+function App.show()
+    if App.open or App.busy then return end
+    App.open,App.busy = true,true
+    panel.root.Visible=true; veil.Visible=true
+    for g=0,3 do applyGroup(g,1) end
+    panel.scale.Scale = Config.OpenScaleFrom*panelFit
+    Motion.panelRise = Config.OpenRise
+    Blur.on()
+    Util.tween(panel.scale,Config.OpenTime,Enum.EasingStyle.Quint,Enum.EasingDirection.Out,{Scale=panelFit})
+    runFade(true,function() if Util.alive then App.busy=false end end)
+end
+
+function App.hide()
+    if not App.open or App.busy then return end
+    App.open,App.busy = false,true
+    Overlay.closeAll(); Blur.off()
+    Util.tween(panel.scale,Config.CloseTime,Enum.EasingStyle.Quart,Enum.EasingDirection.In,{Scale=Config.CloseScaleTo*panelFit})
+    runFade(false,function()
+        if not Util.alive then return end
+        panel.root.Visible=false; veil.Visible=false; clearProxies(); App.busy=false
+    end)
+end
+
+function App.toggle() if App.open then App.hide() else App.show() end end
+
+--──────────────────────────── metrics ─────────────────────────────
+
+local ring,ringHead,ringCount,ringSum = table.create(Config.FpsRingCap,0),1,0,0
+local fpsValue = 0
+
+Util.track(RunService.RenderStepped:Connect(function(dt)
+    if not Util.alive or dt<=0 then return end
+    if ringCount==Config.FpsRingCap then
+        local i=ringHead-ringCount; if i<1 then i+=Config.FpsRingCap end
+        ringSum-=ring[i]; ringCount-=1
+    end
+    ring[ringHead]=dt; ringSum+=dt; ringCount+=1; ringHead+=1
+    if ringHead>Config.FpsRingCap then ringHead=1 end
+    while ringSum>Config.FpsWindow and ringCount>2 do
+        local i=ringHead-ringCount; if i<1 then i+=Config.FpsRingCap end
+        ringSum-=ring[i]; ringCount-=1
+    end
+    if ringSum>0 and ringCount>0 then fpsValue=ringCount/ringSum end
+end))
+
+local pingMs = nil
+local function readPing()
+    local ok,v = pcall(function() return LocalPlayer:GetNetworkPing() end)
+    pingMs = (ok and typeof(v)=="number" and v>=0) and v*1000 or nil
+end
+
+local acc,lastSec = 0,-1
+Util.track(RunService.Heartbeat:Connect(function(dt)
+    if not Util.alive then return end
+    acc+=dt
+    if acc<Config.TextTick then return end
+    acc=0
+    readPing()
+    local fps = math.floor(fpsValue+0.5)
+    wm.setMetric(wm.fps,string.format("%d FPS",fps))
+    wm.fps.label.TextColor3 = (fps>=Config.FpsGood and Theme.Fg) or (fps>=Config.FpsOk and Theme.Warn) or Theme.Bad
+    local t = os.date("*t")
+    if t.sec~=lastSec then
+        lastSec=t.sec
+        wm.setMetric(wm.clock,string.format("%02d:%02d:%02d",t.hour,t.min,t.sec))
+    end
+    if pingMs then
+        local ms = math.floor(pingMs+0.5)
+        wm.setMetric(wm.ping,string.format("%d ms",ms))
+        wm.ping.label.TextColor3 = (ms<=Config.PingGood and Theme.Fg) or (ms<=Config.PingOk and Theme.Warn) or Theme.Bad
+    else
+        wm.setMetric(wm.ping,"-- ms"); wm.ping.label.TextColor3=Theme.Muted
+    end
+end))
+
+--──────────────────────────── ambient ─────────────────────────────
+
+if Config.GlowBreath then
+    local phase=0
+    Util.loop(function()
+        phase+=1
+        local lift = (phase%2==0) and 0.04 or 0
+        wm.glow.core.Transparency = Glow.sequence(Config.GlowCorePeak-lift,Config.GlowCoreSpan,10)
+        wm.glow.halo.Transparency = Glow.sequence(Config.GlowHaloPeak-lift*0.6,Config.GlowHaloSpan,12)
+        wm.glow.ambient.Transparency = Glow.sequence(Config.GlowAmbientPeak-lift*0.3,Config.GlowAmbientSpan,10)
+        task.wait(2.6)
+    end)
+end
+
+Util.loop(function()
+    for _,d in ipairs(wm.gripDots) do
+        if not Util.alive then return end
+        Util.tween(d,0.25,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,{BackgroundColor3=Theme.Fg})
+        task.wait(0.05)
+    end
+    if not Util.alive then return end
+    task.wait(0.4)
+    for _,d in ipairs(wm.gripDots) do
+        Util.tween(d,0.35,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,{BackgroundColor3=Theme.Grip})
+    end
+    task.wait(5.0)
+end)
+
+Util.loop(function()
+    task.wait(5)
+    if Store.dirty then Store.flush() end
+end)
+
+--──────────────────────────── input ───────────────────────────────
+
+local BarInput = {active=false,obj=nil,startPos=nil,base=nil,startTime=0,
+    moved=false,holdFired=false,holdThread=nil,spawnTween=nil}
+
+local function cancelHold()
+    if BarInput.holdThread then task.cancel(BarInput.holdThread); BarInput.holdThread=nil end
+end
+
+Util.track(wm.hitbox.InputBegan:Connect(function(input)
+    if not Util.alive or not isPress(input) or BarInput.active then return end
+    if BarInput.spawnTween then
+        BarInput.spawnTween:Cancel(); BarInput.spawnTween=nil
+        wm.bar.BackgroundTransparency=Theme.BarAlpha
+    end
+    local p = wm.bar.Position
+    BarInput.active,BarInput.obj = true,input
+    BarInput.startPos = input.Position
+    BarInput.base = Vector2.new(p.X.Offset,p.Y.Offset)
+    BarInput.startTime = os.clock()
+    BarInput.moved,BarInput.holdFired = false,false
+    Motion.barTarget = BarInput.base
+    Util.tween(wm.bar,0.12,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,{BackgroundTransparency=0.01})
+    Util.tween(wm.stroke,0.12,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,{Transparency=0.06})
+    cancelHold()
+    BarInput.holdThread = task.spawn(function()
+        task.wait(Config.HoldToHome)
+        if BarInput.active and not BarInput.moved and Util.alive then
+            BarInput.holdFired,BarInput.active = true,false
+            Motion.barTarget = Vector2.new(0,Config.TopOffset)
+            Util.tween(wm.bar,0.18,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,{BackgroundTransparency=Theme.BarAlpha})
+            Util.tween(wm.stroke,0.18,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,{Transparency=Theme.BarStrokeA})
+        end
+        BarInput.holdThread=nil
+    end)
+end))
+
+local PanelInput = {active=false,obj=nil,startPos=nil,base=nil}
+
+Util.track(panel.handle.InputBegan:Connect(function(input)
+    if not Util.alive or not App.open or not isPress(input) or PanelInput.active then return end
+    Overlay.closeAll()
+    PanelInput.active,PanelInput.obj = true,input
+    PanelInput.startPos = input.Position
+    PanelInput.base = Motion.panelTarget
+end))
+
+Util.track(UserInputService.InputChanged:Connect(function(input)
+    if not Util.alive or not isMove(input) then return end
+    if BarInput.active and input==BarInput.obj then
+        local d = input.Position-BarInput.startPos
+        if not BarInput.moved and (math.abs(d.X)+math.abs(d.Y))>Config.HoldMoveTolerance then
+            BarInput.moved=true; cancelHold()
+        end
+        if BarInput.moved then Motion.barTarget = BarInput.base+Vector2.new(d.X,d.Y) end
+    end
+    if PanelInput.active and input==PanelInput.obj then
+        local d = input.Position-PanelInput.startPos
+        Motion.panelTarget = PanelInput.base+Vector2.new(d.X,d.Y)
+    end
+end))
+
+Util.track(UserInputService.InputEnded:Connect(function(input)
+    if not isPress(input) then return end
+    if BarInput.active and input==BarInput.obj then
+        cancelHold()
+        local wasActive = BarInput.active
+        local held = os.clock()-BarInput.startTime
+        BarInput.active,BarInput.obj = false,nil
+        if Util.alive then
+            Util.tween(wm.bar,0.18,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,{BackgroundTransparency=Theme.BarAlpha})
+            Util.tween(wm.stroke,0.18,Enum.EasingStyle.Quad,Enum.EasingDirection.Out,{Transparency=Theme.BarStrokeA})
+        end
+        if wasActive and not BarInput.moved and not BarInput.holdFired and held<=Config.TapMaxTime then
+            App.toggle()
+        end
+    end
+    if PanelInput.active and input==PanelInput.obj then
+        PanelInput.active,PanelInput.obj = false,nil
+    end
+end))
+
+Motion.barTarget = Vector2.new(0,Config.TopOffset)
+BarInput.spawnTween = Util.tween(wm.bar,0.30,Enum.EasingStyle.Quint,Enum.EasingDirection.Out,
+    {BackgroundTransparency=Theme.BarAlpha})
+
+Util.track(gui.Destroying:Connect(function()
+    Util.alive=false
+    cancelHold(); Blur.destroy(); clearProxies(); Overlay.closeAll()
+    Store.flush()
+    Controls.activeSlider=nil; Controls.activePicker=nil
+    pcall(function() RunService:UnbindFromRenderStep("VortexOverlay") end)
+    for _,c in ipairs(Util.connections) do pcall(function() c:Disconnect() end) end
+    for t in pairs(Util.tweens) do pcall(function() t:Cancel() end) end
+    Util.connections,Util.tweens = {},{}
+end))
+
+readPing()
+do
+    local t = os.date("*t")
+    lastSec=t.sec
+    wm.setMetric(wm.clock,string.format("%02d:%02d:%02d",t.hour,t.min,t.sec))
+end
